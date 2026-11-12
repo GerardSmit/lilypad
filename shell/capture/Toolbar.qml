@@ -12,7 +12,8 @@ import ".." as Shell
 //           tools on the frozen screen
 //   record  recording picker: the same without pixelate (the screen keeps moving)
 //   live    over a recording: Pointer (drawing off, click-through) instead of Select,
-//           plus clear and fade-out, and no cancel
+//           plus clear and fade-out, and the recording's elapsed time and stop
+//           instead of cancel
 // Glass in daylight: a backdrop (the frozen screen) blurred in here, or with no
 // backdrop the compositor's blur behind the window (the host sets blurRegion).
 Item {
@@ -26,6 +27,8 @@ Item {
   property color color: "white"
   property bool canUndo: false
   property bool fading: false
+  property bool recording: false
+  property double recordingSince: 0
   property real barX: -1
   property real barY: -1
   property bool swatchesBelow: false
@@ -39,6 +42,7 @@ Item {
   signal undoClicked
   signal clearClicked
   signal fadeClicked
+  signal stopClicked
   signal cancel
 
   readonly property int margin: 8
@@ -54,6 +58,22 @@ Item {
   ].concat(mode === "image" ? [{ id: "pixelate", icon: "pixelate" }] : [])
 
   onOpenedChanged: if (!opened) swatchesOpen = false
+
+  // Live mode's recording clock: m:ss, h:mm:ss from an hour on.
+  property double now: 0
+  readonly property string elapsed: {
+    const s = recording ? Math.max(0, Math.floor((now - recordingSince) / 1000)) : 0;
+    const pad = n => (n < 10 ? "0" : "") + n;
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    return h > 0 ? h + ":" + pad(m) + ":" + pad(s % 60) : m + ":" + pad(s % 60);
+  }
+  Timer {
+    running: root.opened && root.mode === "live" && root.recording
+    interval: 1000
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.now = Date.now()
+  }
 
   Shell.PopoverFade { target: bar; opened: root.opened; fadeOut: false }
   Shell.PopoverFade { target: swatches; opened: root.opened && root.swatchesOpen; fadeOut: false }
@@ -117,7 +137,36 @@ Item {
         onClicked: root.fadeClicked()
       }
 
-      Divider { visible: root.mode !== "live" }
+      Divider {}
+
+      // Sized to the widest string of the current shape, so the bar (and the
+      // overlay's placement and input mask) only moves when the shape grows.
+      Text {
+        id: clock
+        visible: root.mode === "live"
+        width: Math.ceil(elapsedMetrics.width) + 8
+        height: 32
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        text: root.elapsed
+        color: "white"
+        opacity: 0.8
+        font.family: Shell.PanelStyle.fontFamily
+        font.pixelSize: 13
+        font.features: { "tnum": 1 }
+        TextMetrics {
+          id: elapsedMetrics
+          font: clock.font
+          text: root.elapsed.replace(/[0-9]/g, "0")
+        }
+      }
+
+      Button {
+        visible: root.mode === "live"
+        icon: "stop"
+        enabled: root.recording
+        onClicked: root.stopClicked()
+      }
 
       Button {
         visible: root.mode !== "live"
