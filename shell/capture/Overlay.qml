@@ -10,8 +10,10 @@ import ".." as Shell
 // records the composited monitor, so strokes land in the video as they are drawn.
 //   drawing off  click-through: the input mask holds only the toolbar
 //   drawing on   the recorded monitor takes the pointer; right-click turns it off
-// The toolbar never goes in the video: it sits outside the recorded region (below,
-// above, right or left of it), else on another monitor, else nowhere (use the keys).
+// The toolbar starts outside the video: outside the recorded region (below, above,
+// right or left of it), else on another monitor, else nowhere (use the keys). Drag
+// it by its card to move it anywhere on its monitor (into the video too, if you
+// like); it stays there until the recording stops.
 // Keyboard: on demand while drawing is on (a click on the overlay takes it, so Shift
 // snaps lines and arrows, Esc turns drawing off, Ctrl+Z undoes), exclusive while a
 // label is being typed, never otherwise. Toggle drawing from the toolbar, the
@@ -72,6 +74,7 @@ PanelWindow {
   Connections {
     target: toolbar
     function onSwatchesShownChanged() { ++root.maskStamp; }
+    function onDraggingChanged() { ++root.maskStamp; }
   }
   Rectangle {
     width: 1
@@ -176,6 +179,7 @@ PanelWindow {
     id: toolbar
     anchors.fill: parent
     mode: "live"
+    movable: true
     opened: root.toolbarHere
     barX: root.spot && root.spot.x >= 0 ? root.spot.x : -1
     barY: root.spot && root.spot.y >= 0 ? root.spot.y : -1
