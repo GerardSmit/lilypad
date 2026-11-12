@@ -15,8 +15,9 @@ import ".." as Shell
 // Keyboard: on demand while drawing is on (a click on the overlay takes it, so Shift
 // snaps lines and arrows, Esc turns drawing off, Ctrl+Z undoes), exclusive while a
 // label is being typed, never otherwise. Toggle drawing from the toolbar, the
-// recording indicator or Ctrl+Shift+6; Ctrl+Shift+Alt+6 clears. Stopping the
-// recording clears everything.
+// recording indicator or Ctrl+Shift+6; Ctrl+Shift+Alt+6 clears. The toolbar also
+// shows the elapsed time and a stop button (or run lilypad record again). Stopping
+// the recording clears everything.
 PanelWindow {
   id: root
 
@@ -184,10 +185,13 @@ PanelWindow {
     color: Capture.State.liveColor
     canUndo: Capture.State.liveHistory.length > 0
     fading: Capture.State.liveFade
+    recording: Capture.State.recording
+    recordingSince: Capture.State.recordingSince
     onToolPicked: name => Capture.State.setLiveTool(name)
     onColorPicked: index => Capture.State.pickLiveColor(index)
     onUndoClicked: Capture.State.liveUndo()
     onClearClicked: Capture.State.clearDrawing()
     onFadeClicked: Capture.State.liveFade = !Capture.State.liveFade
+    onStopClicked: Capture.State.record()
   }
 }
