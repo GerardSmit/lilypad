@@ -23,7 +23,7 @@ WebGPU drawing the same instance stream as Direct3D 11 and OpenGL" as planned
 ## 1. Summary and recommendation
 
 **Feasible, and well bounded.** BUI already has a renderer contract that two backends implement
-(`gpu/intern/gpu_d3d11.h`, 20 functions and one 128-byte instance struct), and both backends are
+(`gpu/intern/gpu_d3d11.h`, 18 functions and one 128-byte instance struct), and both backends are
 self-contained files of about 2,000 to 2,600 lines whose structure can be copied one section at
 a time. A Vulkan backend is a third implementation of that same header, plus a GLSL 450 port of a
 shader that already exists twice (HLSL and GLSL 330), plus the Wayland host learning to hand a
@@ -401,14 +401,22 @@ With OpenGL and Vulkan both on Linux:
   when `create` returns NULL. Failure *after* create (state -1) does not fall through; keep it
   simple, the raster already handles -1.
 - The two existing backends get a prefix header: at the top of `gpu_gl.c`, `#define
-  bui_gpu_create bui_gl_create` and so on for the 20 names (a `BUI_GPU_PREFIX(gl)` X-macro in
+  bui_gpu_create bui_gl_create` and so on for the 18 names (a `BUI_GPU_PREFIX(gl)` X-macro in
   `gpu_backend.h`), plus a `const BuiGpuOps bui_gl_ops = {...}` table at the bottom. No logic
   changes, so the parity numbers for GL and D3D11 stay identical.
+  The 18 names, in the header's order (`gpu_d3d11.h:48-139`; the stub block at
+  `gpu_d3d11.c:1693-1867` defines the same 18): `create`, `free`, `state`, `begin`, `inst`,
+  `mask`, `slug_on`, `slug_glyph`, `image`, `image_tex`, `max_texture`, `inst_image`,
+  `triangles`, `mesh`, `clear`, `damage`, `present`, `read`. The five other declarations in that
+  header (`bui_text_glyph_outline`, `bui_texture_view`, `bui_texture_changes`,
+  `bui_texture_free_gen`, `bui_image_forgotten`) are implemented by `gpu_raster.c` and *called*
+  by backends; they are not part of the ops table and are not prefixed.
 - The handle: today `bui_gpu_create(void *handle, ...)` takes an HWND or a `BuiGpuX11Window`
   with no tag (`GPU_raster.h:317-322`) [V]. Add a tagged struct to `GPU_raster.h`:
 
   ```c
-  enum { BUI_GPU_WINDOW_NONE = 0, BUI_GPU_WINDOW_X11, BUI_GPU_WINDOW_WAYLAND, BUI_GPU_WINDOW_WIN32 };
+  enum { BUI_GPU_WINDOW_NONE = 0, BUI_GPU_WINDOW_X11, BUI_GPU_WINDOW_WAYLAND, BUI_GPU_WINDOW_WIN32,
+         BUI_GPU_WINDOW_COCOA /* the Metal design: an NSView * or CAMetalLayer * */ };
   typedef struct BuiGpuWindow {
     int kind;
     union {
@@ -419,7 +427,9 @@ With OpenGL and Vulkan both on Linux:
   } BuiGpuWindow;
   ```
 
-  and have `BUI_raster_gpu_attach` accept it. Keeping the old untagged pointer working for the
+  and have `BUI_raster_gpu_attach` accept it. The Metal design uses the same struct and the same
+  prefix macro (`bui_metal_*`), adding only the `BUI_GPU_WINDOW_COCOA` kind, so the two backends
+  share one dispatch layer. Keeping the old untagged pointer working for the
   X11 host and HWND callers is possible by treating a NULL-kind-less pointer per platform as
   before, but it is cleaner to change the three host call sites (`kit_window_x11.c:425-427`,
   `kit_window_win32.c:408`, and the new Wayland one). This is an open question (section 9).
