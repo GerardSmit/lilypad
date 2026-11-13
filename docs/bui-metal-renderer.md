@@ -1,11 +1,22 @@
 # A Metal renderer for BUI: scope and design
 
-Research and design, 2026-11-13. Nothing was built or run: this is from reading BUI upstream
-`main` at `d6be039` (read-only clone at `/tmp/bui-research/BUI`; all BUI paths below are relative
-to it), Dither Code at `~/Projects/miki-ai`, and the earlier evaluation in
-`docs/bui-evaluation.md` on branch `dither/261112-0902/task-3-evaluate-velddev-bui-as-lilypad`.
-Everything is verified by reading unless marked **(inferred)** or **(knowledge)**. The Vulkan
-backend is scoped separately; the shared contract is described here only as far as Metal needs it.
+Research and design, 2026-11-13, written to be read in a BUI checkout. Every path below is
+relative to the BUI repository root, and every line number refers to upstream `main` at commit
+`d6be039` (2026-11-11, "Merge pull request #31 from concprog/pie-overlay"); check them against
+`git blame` if the files have moved on. Nothing was built or run: everything is from reading that
+commit, and it is verified by reading unless marked **(inferred)** or **(knowledge)**. Where
+Dither Code is cited (`velddev/miki-ai`, private: `docs/PORTING.md`, `docs/IOS-APP.md`,
+`.github/workflows/*.yml`, `code/crates/app/src/main.rs`), the paths are relative to that
+repository and are context only; nothing here depends on it. The Vulkan backend is scoped
+separately; the shared contract is described here only as far as Metal needs it.
+
+**Why.** Two of Mike's apps run on BUI and want macOS: Dither Code, which already ships a
+macOS build and asks for the GPU renderer there today (it is silently ignored), and Lilypad, a
+screenshot and recording tool being moved onto BUI, whose overlays are large, transparent,
+frameless, topmost windows that get redrawn while the user drags, on Retina and 5K displays.
+BUI draws those on the CPU on macOS because it has no Metal renderer, while Windows has
+Direct3D 11 and Linux X11 has OpenGL 3.3. The ask is a Metal renderer built to the same contract
+those two follow, so the kit, the tests and the bindings see no difference.
 
 ## 1. Summary and recommendation
 
@@ -541,8 +552,8 @@ defaults and the per-window switch today (406-412); the C parity test covers tha
   `macos-15-intel` on every push and pull request (`ci.yml:26-60, 89-106`), in a GUI session
   good enough for the window smoke test to open a real window (56-59; `docs/macos-testing.md:84`
   says exit 77 means no GUI session, as over plain ssh).
-- **Dither CI** builds and runs `cargo test --workspace` on `macos-latest`
-  (`~/Projects/miki-ai/.github/workflows/desktop.yml:31-46, 86-89`), but only on `code-v*` tag
+- **Dither CI** (`velddev/miki-ai`) builds and runs `cargo test --workspace` on `macos-latest`
+  (`.github/workflows/desktop.yml:31-46, 86-89`), but only on `code-v*` tag
   pushes and manual dispatch, to save Actions minutes (12-16; `PORTING.md:32`). The release
   workflow builds a universal, ad-hoc-signed `Dither Code.app` on `macos-latest` with
   `MACOSX_DEPLOYMENT_TARGET=11.0` (`release.yml:130-176`). Window tests there run on the kit's
@@ -552,7 +563,7 @@ defaults and the per-window switch today (406-412); the C parity test covers tha
   test**: the release build run in the Mac's logged-in session with a throwaway HOME, driven by
   System Events and CoreGraphics clicks and checked by screenshots. That recipe is the model for
   checking Metal presentation without a person at the keyboard.
-- **Mike's MacBook** is reachable from this PC as `ssh macbook` (macOS 26.5.1, arm64, Command
+- **Mike's MacBook** is reachable from his Linux PC as `ssh macbook` (macOS 26.5.1, arm64, Command
   Line Tools only, no full Xcode or Homebrew as of 2026-10-21; `docs/IOS-APP.md:165-169`; CMake
   from a pip venv per `PORTING.md:27`). The Command Line Tools are enough for the
   run-time-compiled shader plan. Over plain ssh there is no window-server session, so
@@ -572,7 +583,7 @@ Metal backend prints the device name or "no device", and `gpu_parity` passes or 
 through a `CAMetalLayer` in the runner's GUI session probably works, since the window smoke test
 already opens windows there, but nothing checks the pixels on screen.
 
-### 7.3 The cheapest reliable loop from this Linux machine
+### 7.3 The cheapest reliable loop from a Linux machine
 
 1. **Write here, compile and test there.** `rsync` the BUI worktree to the MacBook, then over
    `ssh macbook`: `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
@@ -583,8 +594,7 @@ already opens windows there, but nothing checks the pixels on screen.
    offscreen ones run.
 2. **Rust**: `cargo test -p blenderui` on the Mac confirms nothing regressed for Dither's
    binding; `cargo build` of Dither on the Mac with the bumped pin confirms linking.
-3. **CI**: push a branch of the fork; BUI's `ci.yml` runs the macOS jobs. (Not triggered from
-   this task: no pushes.)
+3. **CI**: push a branch; `ci.yml` runs the macOS jobs on `macos-15` and `macos-15-intel`.
 4. **Scripted on-screen checks in the Mac's logged-in session**, the task-169 way: launch the
    example or Dither with `BUI_GPU=1 BUI_GPU_DEBUG=1`, drive it with System Events and
    CoreGraphics clicks, and compare `screencapture` output against the CPU run of the same
@@ -595,7 +605,7 @@ already opens windows there, but nothing checks the pixels on screen.
 5. **A person at the Mac** for what a screenshot cannot show, with `docs/macos-testing.md`
    section 5 plus the new GPU items: the window appears and `window_smoke` prints `gpu 1`; resizing by an edge
    shows no black or stretched frames; moving between a Retina and a non-Retina display re-renders
-   sharp; a transparent frameless topmost window (Lilypad's toast shape) composites with correct
+   sharp; a transparent frameless topmost window (the overlay shape Lilypad needs) composites with correct
    alpha and shadow; scrubbing a slider feels as immediate as the CPU path (try
    `BUI_GPU_VSYNC=0`); text looks the same in Slug and atlas modes; a video plays; CPU use at
    idle is zero; nothing leaks across a few hundred resizes and backing changes (Activity
