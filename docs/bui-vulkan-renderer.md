@@ -652,7 +652,9 @@ What exists [V]: a per-window `struct BKWindow` (`:114-144`) with a `wl_surface`
 layer-shell role, two `wl_shm` buffers (`Buf`, `:106-112`; `buf_create` at `:246-277`, format
 `ARGB8888` when the raster keeps alpha else `XRGB8888`), the raster at logical size times
 `bscale` (`apply_scale`, `:416-428`; integer `preferred_buffer_scale` or `wl_output` scale,
-`:1263-1296`; no `wp_fractional_scale`, no `wp_viewporter`), `present()` (`:322-367`) which copies
+`:1263-1296`; no `wp_fractional_scale`, no `wp_viewporter`; globals bound: `wl_compositor` up to
+v6, `wl_shm` v1, `xdg_wm_base` v1, `zwlr_layer_shell_v1` up to v4, `wl_seat` up to v5, `wl_output`
+up to v2, `:912-951`), `present()` (`:322-367`) which copies
 the raster's damage into a free buffer, sends `wl_surface.damage_buffer` per rect, requests a
 `wl_surface.frame` callback, sets the buffer scale, attaches and commits; `render_window()` /
 `do_render()` (`:369-414`) which call `BK_render` and present; `turn()` (`:1714-1751`) which polls
@@ -713,7 +715,11 @@ Changes, in order:
    through incremental present (section 4.8). `MAX_RECTS 32` (`:54`) does not apply to the GPU
    path; the backend keeps 16 and falls back to full, as D3D11 does.
 9. **Pacing** stays the host's: `render_pending && !frame_cb` (`:1739-1745`). Idle cost stays
-   zero: no frame callback means no render, no submit.
+   zero: no frame callback means no render, no submit. Note `refresh_ms()` is a hard-coded 60 Hz
+   (`:205-208`) [V]; it only sets `hold_until` and the frame budget, so a 144 Hz monitor is paced
+   by the real callbacks but the animation budget reported to the kit is wrong. Worth fixing in
+   T6 from the output's `wl_output.mode` refresh, which the host already receives
+   (`output_mode`, `:887-895`).
 10. **Threading**: the Wayland WSI dispatches its private event queue inside acquire/present on
     the calling thread; libwayland's `prepare_read` protocol in `turn()` (`:1717-1731`) is
     compatible with that as long as acquire/present are not called between `prepare_read` and
@@ -729,9 +735,10 @@ Already GPU-capable through GLX [V]: `gpu_attach` passes `{g_dpy, xid, visualid}
 `XDestroyWindow` (`:568, 777`), and re-attaches when the visual changes for transparency
 (`:995-1003`). For Vulkan: wrap the handle in the tagged `BuiGpuWindow` (kind X11) and nothing
 else; `vkCreateXlibSurfaceKHR` takes the same `Display *` and `Window`. The 32-bit ARGB visual
-gives per-pixel alpha with `INHERIT` composite alpha [I]. Xlib is not thread-safe without
-`XInitThreads`; the WSI's xcb use goes through the same connection (`XGetXCBConnection`), on the
-same thread, so no change [I]. Keep GL as the X11 default until Vulkan parity passes.
+gives per-pixel alpha with `INHERIT` composite alpha [I]. The host already calls
+`XInitThreads` (`kit_window_x11.c:233`) [V], and the WSI's xcb use goes through the same
+connection on the same thread, so no change [I]. Keep GL as the X11 default until Vulkan parity
+passes.
 
 ### 5.3 Win32 (`kit/intern/kit_window_win32.c`)
 
@@ -849,8 +856,10 @@ display. Plus a person looking (section 8).
 **T6: Wayland host and Linux selection (2 to 3 days, 300 lines).** Owns
 `kit/intern/kit_window_wayland.c`, `kit_window_linux.c`, `kit/CMakeLists.txt` comments. Depends
 on T0 (handle struct) only, can start day 1. Section 5.1 steps 1 to 10. Test: the existing
-`bui_gpu_start_test` idle-window and close-in-frame checks under a Wayland session with
-`BUI_WINDOW_BACKEND=wayland` (today they run on X11); the T5 smoke test on Wayland.
+`bui_gpu_start_test` idle-window and close-in-frame checks under a Wayland session; today the
+test forces `BUI_WINDOW_BACKEND=x11` because `set_gpu` is a no-op on Wayland
+(`tests/gpu_start_test.c:147-150`) [V], so that `setenv` goes and the test runs once per host.
+Plus the T5 smoke test on Wayland.
 
 **T7: X11 and Win32 handles, docs, notices (1 day, 150 lines).** Owns `kit_window_x11.c`,
 `kit_window_win32.c`, `README.md`, `ARCHITECTURE.md`, `THIRD_PARTY_NOTICES.md` via
