@@ -21,12 +21,12 @@ those two follow, so the kit, the tests and the bindings see no difference.
 ## 1. Summary and recommendation
 
 **Feasible, and the shape is already decided for us.** BUI's GPU renderer is one design with two
-implementations: a `BuiRaster` in GPU mode records every primitive as a 144-byte instance of a
+implementations: a `BuiRaster` in GPU mode records every primitive as a 128-byte instance of a
 single uber-shader, and a backend file (`gpu_d3d11.c` on Windows, `gpu_gl.c` on Linux) owns the
 device, a persistent render target, three pipelines, two atlases, Slug text textures and present.
-The backend contract is the 17 `bui_gpu_*` functions in `gpu/intern/gpu_d3d11.h`; the raster,
+The backend contract is the 18 `bui_gpu_*` functions in `gpu/intern/gpu_d3d11.h`; the raster,
 the kit and the tests never see anything else. A Metal backend is a third implementation of those
-17 functions in Objective-C, plus about 200 lines in the Cocoa host so a window hands the backend
+18 functions in Objective-C, plus about 200 lines in the Cocoa host so a window hands the backend
 a `CAMetalLayer` and switches over when the device is ready, exactly as X11 and Win32 do.
 
 Roughly 60 percent of `gpu_d3d11.c` is backend-independent (atlas packer, hash maps, batching,
@@ -69,7 +69,10 @@ the D3D11 file's structure and names so the three backends stay diffable.
 
 `gpu/intern/gpu_d3d11.h:13-140` declares everything, despite its name: the instance kinds
 `BG_RECT` to `BG_SLUG` (lines 14-26), the widget flags (27-32), `BuiGpuInst` (34-40: nine
-`float[4]`, 144 bytes; `p[0]` is the kind, `bounds` the already-clipped pixel box), and the 17
+`float[4]`: `rect`, `bounds`, `c0` to `c3`, `p`, `uv`, 128 bytes, matching the eight-element
+input layout at offsets 0 to 112 and the `sizeof(BuiGpuInst)` stride in `gpu_d3d11.c:347-352,
+1517`; the "144-byte instances" in `gpu/shaders/bui_ui.hlsl:4` is a stale comment; `p[0]` is the
+kind, `bounds` the already-clipped pixel box), and the 18
 functions:
 
 | Function (gpu_d3d11.h) | What the raster expects |
@@ -324,16 +327,30 @@ kit/intern/kit_window_cocoa.m   the host changes (section 5.4)
 ```
 
 Two Metal files instead of D3D11's one is only so two workers can build it at once (section 6);
-the exported symbols are exactly the 17 of `gpu_d3d11.h`. `gpu_metal_intern.h` is private to
+the exported symbols are exactly the 18 of `gpu_d3d11.h`. `gpu_metal_intern.h` is private to
 the two files. Objective-C with `-fno-objc-arc`, like the host, so one memory model holds across
 the kit's Objective-C; ARC per file would also work (open question 1).
+
+**Symbol names and the dispatch layer.** The Vulkan design (`docs/bui-vulkan-renderer.md`,
+section 4.2) adds `gpu/intern/gpu_backend.h/.c`: a `BuiGpuOps` table with one entry per contract
+function, `struct BuiGpu { const BuiGpuOps *ops; }` as the common prefix of every backend's
+private struct, one-line `bui_gpu_*` dispatchers the raster calls, and an X-macro
+`BUI_GPU_PREFIX(name)` that renames a backend's definitions to `bui_<name>_*`. Metal fits it
+as `bui_metal_*` with a `const BuiGpuOps bui_metal_ops` table, and the Metal `struct BuiGpu` in
+`gpu_metal_intern.h` starts with the `ops` pointer. macOS has only one backend, so the layer
+adds nothing there functionally, but using it keeps one selection path (`BUI_GPU_BACKEND=metal`
+or the default by handle kind: `COCOA` and `NONE` on macOS pick Metal) and one stub story
+across the three platforms. If Metal lands **before** the dispatch layer, `gpu_metal.m` defines
+the unprefixed `bui_gpu_*` names directly, as `gpu_gl.c` does today, and the Vulkan T0 later
+prefixes it with the same one-line include it applies to GL and D3D11 (no logic change). Either
+way the files are written against the 18 contract names; only the top-of-file macro differs.
 
 ### 5.2 Mapping the contract to Metal
 
 | Contract | D3D11 | Metal |
 | --- | --- | --- |
 | Device, queue | one `ID3D11Device` per window, created on a worker thread | **one `MTLDevice` and `MTLCommandQueue` per process**, reference-counted in a static, created on the first `bui_gpu_create`'s worker thread; `MTLCreateSystemDefaultDevice` returns the same object anyway, and sharing compiles the library and pipelines once. Per-window state (target, atlases, buffers, layer) stays per `BuiGpu`, as on D3D11. Metal's device, queue and library are thread-safe; command buffers are made on the drawing thread |
-| Handle | `HWND`; X11 `BuiGpuX11Window` | a new `BuiGpuMetalTarget { void *layer; }` next to `BuiGpuX11Window` in `GPU_raster.h:316-320`, carrying the host's `CAMetalLayer *`; **NULL handle = offscreen**, render to the persistent target only, present is a no-op that returns 1 (the GL EGL path, `gpu_gl.c:13-14`) |
+| Handle | `HWND`; X11 `BuiGpuX11Window` (untagged `void *`) | the tagged `BuiGpuWindow` the Vulkan design adds to `GPU_raster.h` (section 6.1), with one more kind, `BUI_GPU_WINDOW_COCOA`, whose payload is `struct { void *layer; } cocoa` carrying the host's `CAMetalLayer *`; **NULL handle = offscreen**, render to the persistent target only, present is a no-op that returns 1 (the GL EGL path, `gpu_gl.c:13-14`). If Metal lands before the dispatch layer, the same struct is added by Metal's T0 with only the `NONE` and `COCOA` kinds |
 | Shaders | fxc bytecode in a header | MSL source string in a header, compiled on the worker thread with `newLibraryWithSource:options:error:`, `fastMathEnabled = NO` (section 5.3) |
 | Pipelines | three shader pairs, three input layouts, one blend state | three `MTLRenderPipelineState`s (quad, tri, mesh), colour attachment `BGRA8Unorm`, blending `.one / .oneMinusSourceAlpha` on RGB and alpha, no depth. Instances: a `MTLVertexDescriptor` with eight `float4` attributes at `stepFunction = perInstance` (or, simpler, bind the instance buffer and index with `instance_id`); the quad from `vertex_id` 0..3 as a triangle strip with `drawPrimitives:vertexStart:vertexCount:4 instanceCount:` |
 | Samplers | linear and point clamp, meshes only | two `MTLSamplerState`s, meshes only; the quad shader uses `texture.read` (texel fetch), never `sample` |
@@ -407,7 +424,8 @@ per-backend copy.
 ### 5.4 Cocoa host changes (`kit_window_cocoa.m`)
 
 1. **A `CAMetalLayer` as a sublayer of the view's backing layer**, created in a new
-   `gpu_attach(win)` and passed to `BUI_raster_gpu_attach` in a `BuiGpuMetalTarget`. The view
+   `gpu_attach(win)` and passed to `BUI_raster_gpu_attach` in a `BuiGpuWindow` of kind
+   `BUI_GPU_WINDOW_COCOA`. The view
    keeps drawing CPU frames through `drawRect:` into its own backing layer, so the first frames,
    failure and device fallback need no view swap. The host owns the layer: `frame` = view bounds
    in points, `contentsScale = win->px`, `opaque = !BUI_raster_alpha`, `pixelFormat` BGRA8,
@@ -465,20 +483,26 @@ one refresh per frame (`render_window` 1067-1083). For Metal:
 ### 5.6 Build integration
 
 - `gpu/CMakeLists.txt`: a new branch before line 69,
-  `elseif(APPLE AND BUI_GPU)`: `target_sources(bui_gpu PRIVATE intern/gpu_metal.m
-  intern/gpu_metal_tex.m)`, `-fno-objc-arc` on both, `BUI_GPU_METAL=1`,
+  `elseif(APPLE AND BUI_GPU AND BUI_GPU_METAL)`: `target_sources(bui_gpu PRIVATE
+  intern/gpu_metal.m intern/gpu_metal_tex.m)`, `-fno-objc-arc` on both, `BUI_GPU_METAL=1`,
   `target_link_libraries(bui_gpu PUBLIC "-framework Metal" "-framework QuartzCore"
-  "-framework Foundation")`. The top-level `enable_language(OBJC)` already exists (18-23).
-- `gpu/intern/gpu_d3d11.c:1693`: the stub guard becomes
-  `#elif !defined(BUI_GPU_GL) && !defined(BUI_GPU_METAL)`. `gpu_gl.c` is untouched (it is not
+  "-framework Foundation")`. With the dispatch layer, `intern/gpu_backend.c` is compiled
+  whenever `BUI_GPU` is on (the Vulkan T0 adds that line; it is platform-independent). The
+  top-level `enable_language(OBJC)` already exists (18-23).
+- `gpu/intern/gpu_d3d11.c:1693`: the stub guard gains `&& !defined(BUI_GPU_METAL)` (the Vulkan
+  T0 adds `&& !defined(BUI_GPU_VK)` to the same line). `gpu_gl.c` is untouched (it is not
   compiled on Apple).
 - `kit/CMakeLists.txt:145`: add QuartzCore to the kit's frameworks (for `CAMetalLayer` in the
   host).
 - `blenderui-sys/build.rs:102-117`: when `CARGO_FEATURE_GPU` is set on macOS, emit
   `cargo:rustc-link-lib=framework=Metal` and `framework=QuartzCore`. These frameworks ship with
   every macOS 11, like the AVFoundation trio.
-- `features.json:15`: update the `gpu` doc string to name Metal; no new feature (the Vulkan
-  backend may want its own row, open question 6).
+- `features.json`: mirror the Vulkan row: `{"name": "metal", "option": "BUI_GPU_METAL",
+  "default": true, "group": "rendering", "requires": ["gpu"], "doc": "GPU renderer on
+  Metal (macOS)"}`, plus `metal = []` in both Rust `Cargo.toml` feature lists and their
+  `default` (`build.rs:44-50` asserts every row is listed; `blenderui/tests/features.rs` checks
+  the forwarding), and the name in `bindings/node/features.js`. Update the `gpu` doc string at
+  line 15 to name Metal. Off, the macOS build keeps the stub, as today (open question 6).
 - `bindings/rust/scripts/vendor_c.py:25-28` copies the whole `gpu/` directory except `gpu/tests`
   and Python files into `csrc/` for the crates.io package, and its source check already accepts
   `.m` files (41-60), so the new files and `gpu/shaders/bui_ui.metal` are vendored with no change.
@@ -497,17 +521,39 @@ builds change by one preprocessor condition and one doc string.
 
 ## 6. Implementation plan as parallel tasks
 
-### 6.1 T0, shared scaffolding (lands first, half a day)
+### 6.1 T0, shared scaffolding (lands first; half a day on top of the Vulkan T0)
 
-Owns: `gpu/CMakeLists.txt`, `gpu/intern/gpu_d3d11.c` (stub guard only), `gpu/include/GPU_raster.h`
-(the `BuiGpuMetalTarget` typedef and a comment), `features.json` doc string,
-`blenderui-sys/build.rs`, `kit/CMakeLists.txt` (QuartzCore), and empty `gpu/intern/gpu_metal.m`,
-`gpu_metal_tex.m`, `gpu_metal_intern.h`, `gpu/shaders/bui_ui.metal`, `build_metal.sh` with
-stubs that compile and make `bui_gpu_create` return NULL. Proves: the macOS CI job still builds
-and every test still passes or skips as today. **This is the commit that collides with a Vulkan
-backend**: both touch the same CMake branch, the stub guard (it needs
-`!defined(BUI_GPU_VULKAN)` too), `GPU_raster.h` handle typedefs, `features.json` and `build.rs`.
-Land one T0 for both backends, or land Metal's and have Vulkan's rebase on it.
+The Vulkan design's T0 (`docs/bui-vulkan-renderer.md`, sections 4.2 and 7) is the shared
+contract commit for both backends: the tagged `BuiGpuWindow` handle in `GPU_raster.h`,
+`gpu/intern/gpu_backend.h/.c` (ops table, prefix X-macro, run-time selection by
+`BUI_GPU_BACKEND` or handle kind), the prefix include and ops table in `gpu_gl.c` and
+`gpu_d3d11.c`, the stub guard, `features.json`, both `Cargo.toml`s, `features.js` and
+`gpu/CMakeLists.txt`. **Metal's T0 is the macOS half of that same commit**, about 60 lines:
+
+- `GPU_raster.h`: the `BUI_GPU_WINDOW_COCOA` kind and its `cocoa.layer` payload in
+  `BuiGpuWindow`.
+- `gpu_backend.c`: the macOS selection (`COCOA` and `NONE` kinds, and `BUI_GPU_BACKEND=metal`,
+  pick `bui_metal_ops`; anything else on macOS returns NULL, so the raster stays on the CPU).
+- `gpu_d3d11.c:1693`: `&& !defined(BUI_GPU_METAL)` on the stub guard.
+- `gpu/CMakeLists.txt`: the `APPLE AND BUI_GPU AND BUI_GPU_METAL` branch (section 5.6).
+- `features.json`: the `metal` row; `metal = []` in both `Cargo.toml`s; `features.js`.
+- `blenderui-sys/build.rs`: the Metal and QuartzCore frameworks under `CARGO_FEATURE_METAL`.
+- `kit/CMakeLists.txt`: QuartzCore for the host.
+- Empty `gpu/intern/gpu_metal.m`, `gpu_metal_tex.m`, `gpu_metal_intern.h` (the `struct BuiGpu`
+  starting with `const BuiGpuOps *ops`, prefixed with `BUI_GPU_PREFIX(metal)`),
+  `gpu/shaders/bui_ui.metal`, `build_metal.sh`, with stubs whose `create` returns NULL.
+
+Proves: the macOS CI job still builds and every test still passes or skips as today;
+`gpu_parity` on Linux and Windows prints the same numbers after the prefixing.
+
+**Order.** Preferred: one combined T0 (Vulkan's plus the list above), because the two halves
+edit the same lines of `gpu/CMakeLists.txt`, `gpu_d3d11.c:1693`, `GPU_raster.h`,
+`features.json`, both `Cargo.toml`s and `build.rs`. If the Vulkan T0 lands first, Metal's T0 is
+exactly the list above. If Metal must land first, its T0 instead adds `BuiGpuWindow` with only
+the `NONE` and `COCOA` kinds, keeps the unprefixed `bui_gpu_*` names in `gpu_metal.m` (as GL
+does today), and leaves `gpu_backend.*` to Vulkan's T0, which then prefixes Metal along with GL
+and D3D11 and adds the other kinds; nothing in the Metal files changes but the top-of-file
+macro. The X11 and Win32 hosts are not touched by Metal in either order.
 
 ### 6.2 T1 to T4, in parallel after T0
 
@@ -536,13 +582,23 @@ defaults and the per-window switch today (406-412); the C parity test covers tha
 
 ### 6.4 What would collide with a Vulkan backend being added at the same time
 
-- T0's files (section 6.1). Also `gpu_d3d11.h` if either backend wants to extend the contract
-  (for example a handle struct for Wayland surfaces versus the Metal layer): extend it once.
-- `kit/intern/kit_window_wayland.c` and `kit_window_linux.*` (Vulkan) versus
-  `kit_window_cocoa.m` (Metal): disjoint.
-- Tests: both would edit `tests/gpu_start_test.c:147-151` if the X11 forcing is widened; agree on
-  a platform switch there. `gpu/tests/test_gpu_parity.c` should need no change for either.
-- Docs and `features.json`: merge by hand, trivial.
+- **T0** (section 6.1): the same lines in `gpu/CMakeLists.txt`, `gpu_d3d11.c:1693`,
+  `GPU_raster.h` (`BuiGpuWindow`), `gpu_backend.c` (selection), `features.json`, both
+  `Cargo.toml`s, `features.js`, `build.rs`. Resolved by one combined T0 or by the order rule
+  above.
+- **`gpu_d3d11.h`**: neither design changes the 18-function contract. The Vulkan open question
+  7 (one device for all windows as a contract change) does not arise for Metal: sharing one
+  `MTLDevice` and queue per process is internal to the backend, atlases and targets stay per
+  `BuiGpu`, and the raster sees the same per-raster API.
+- **Hosts**: `kit/intern/kit_window_wayland.c`, `kit_window_linux.*`, `kit_window_x11.c`,
+  `kit_window_win32.c` (Vulkan) versus `kit_window_cocoa.m` (Metal): disjoint.
+- **Tests**: both would edit `tests/gpu_start_test.c:147-151` (the Vulkan T6 removes the X11
+  forcing; Metal needs the test to run against the Cocoa host, which that removal gives it).
+  `gpu/tests/test_gpu_parity.c` needs no change for either.
+- **Shader sources**: disjoint files (`bui_ui_vk.glsl` versus `bui_ui.metal`), both hand
+  ports; if the Vulkan open question 3 later makes `gpu_gl.c` include a shared GLSL file, Metal
+  is unaffected.
+- **Docs**: `README.md`, `ARCHITECTURE.md`, the website pages: merge by hand, trivial.
 
 ## 7. Verification plan
 
@@ -632,8 +688,10 @@ against the D3D11 and GL files.
    or should Dither opt out until the checklist in 7.3 has been done on a few Macs?
 5. **Intel Macs**: worth testing on the `macos-15-intel` runner and on piaoboo's kind of
    hardware, or Apple silicon only for now? The code is the same; the testing is not.
-6. **Feature table**: keep Metal under the existing `gpu` feature (recommended; "GPU renderer
-   on this platform") or add a `metal` row to `features.json` so it can be turned off separately?
+6. **Feature table**: a `metal` row mirroring the Vulkan design's `vulkan` row (recommended, so
+   the three backends are listed the same way and each can be turned off alone), or keep Metal
+   under the existing `gpu` feature only? The row touches both Rust `Cargo.toml`s and
+   `features.js`, which the Vulkan T0 edits too.
 7. **Shared backend code**: copy the backend-independent helpers into the Metal files as the GL
    port did, or first factor them out of D3D11 and GL into a common file that Metal and Vulkan
    both use? The refactor is a few hundred lines across two working files and should be its own
