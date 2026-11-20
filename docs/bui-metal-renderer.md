@@ -504,8 +504,10 @@ one refresh per frame (`render_window` 1067-1083). For Metal:
   kit's compile definitions, when `BUI_GPU AND BUI_GPU_METAL`. The host's Metal code in
   `kit_window_cocoa.m` (the `CAMetalLayer` import, `gpu_attach`, the GPU branches of `present`
   and `drawRect:`) sits under `#ifdef BUI_GPU_METAL`; with `metal` off the host compiles as
-  today, links no QuartzCore, and `BK_window_set_gpu` stays a no-op. The X11 host uses the same
-  pattern for its GL path (`kit_window_x11.c:8-9`).
+  today, links no QuartzCore, and `BK_window_set_gpu` stays a no-op. (The X11 and Win32 hosts
+  need no such guard: they call `BUI_raster_gpu_attach` unconditionally and rely on the stub
+  backend returning NULL; the Cocoa host needs one only because the layer code imports
+  QuartzCore.)
 - `blenderui-sys/build.rs:102-117`: when `CARGO_FEATURE_METAL` is set on macOS, emit
   `cargo:rustc-link-lib=framework=Metal` and `framework=QuartzCore` (QuartzCore covers both the
   backend's and the host's `CAMetalLayer` use). These frameworks ship with every macOS 11, like
