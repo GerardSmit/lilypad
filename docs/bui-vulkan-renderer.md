@@ -421,13 +421,18 @@ With OpenGL and Vulkan both on Linux:
     int kind;
     union {
       BuiGpuX11Window x11;                        /* display, window, visual */
-      struct { void *display; void *surface; } wayland; /* wl_display *, wl_surface * */
+      struct { void *display; void *surface; int w, h; } wayland; /* wl_display *, wl_surface *,
+                                                                     buffer size in pixels */
       void *hwnd;
     };
   } BuiGpuWindow;
   ```
 
-  and have `BUI_raster_gpu_attach` accept it. The Metal design uses the same struct and the same
+  and have `BUI_raster_gpu_attach` accept it. The Wayland variant carries the buffer size because
+  a Wayland surface has no surface-defined extent (`currentExtent` is `0xFFFFFFFF`) [I] and the
+  worker thread creates the swapchain before the first `bui_gpu_begin` arrives; the GL plan
+  (`docs/bui-gl-wayland.md`, section 3.1) needs it for `wl_egl_window_create` for the same
+  reason. The Metal design uses the same struct and the same
   prefix macro (`bui_metal_*`), adding only the `BUI_GPU_WINDOW_COCOA` kind, so the two backends
   share one dispatch layer. Keeping the old untagged pointer working for the
   X11 host and HWND callers is possible by treating a NULL-kind-less pointer per platform as
@@ -685,7 +690,8 @@ Changes, in order:
    Update the comments at `:1-9` and `kit/CMakeLists.txt:163-165`, and the README table row
    (`README.md:1235`).
 2. **`bk_wl_window_set_gpu(win, on)`**: when `on`, `BUI_raster_gpu_attach(win->raster,
-   &(BuiGpuWindow){.kind = BUI_GPU_WINDOW_WAYLAND, .wayland = {g.display, win->surface}}, 0)`;
+   &(BuiGpuWindow){.kind = BUI_GPU_WINDOW_WAYLAND, .wayland = {g.display, win->surface,
+   BK_MAX(1, win->w), BK_MAX(1, win->h)}}, 0)`;
    when off, `BUI_raster_gpu_release` and `win->full = 1`. `bk_wl_window_gpu` returns
    `BUI_raster_is_gpu`. Call `set_gpu(win, 1)` from `bk_wl_window_new` when `BUI_gpu_default()`
    (as `kit_window_x11.c:815-816`), after `role_create` and the first configure (the surface
