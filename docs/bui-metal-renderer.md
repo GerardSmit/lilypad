@@ -8,7 +8,11 @@ commit, and it is verified by reading unless marked **(inferred)** or **(knowled
 Dither Code is cited (`velddev/miki-ai`, private: `docs/PORTING.md`, `docs/IOS-APP.md`,
 `.github/workflows/*.yml`, `code/crates/app/src/main.rs`), the paths are relative to that
 repository and are context only; nothing here depends on it. The Vulkan backend is scoped
-separately; the shared contract is described here only as far as Metal needs it.
+separately in `docs/bui-vulkan-renderer.md`, which is not in BUI either: it is the parallel
+design in the Lilypad repository (`velddev/lilypad`, branch
+`dither/261112-0902/task-4-scope-a-vulkan-renderer-for-bui`, merged to its integration branch).
+Section and line references to it are to that file. The shared contract is described here only
+as far as Metal needs it.
 
 **Why.** Two of Mike's apps run on BUI and want macOS: Dither Code, which already ships a
 macOS build and asks for the GPU renderer there today (it is silently ignored), and Lilypad, a
@@ -68,7 +72,7 @@ the D3D11 file's structure and names so the three backends stay diffable.
 ### 2.1 The interface a backend implements
 
 `gpu/intern/gpu_d3d11.h:13-140` declares everything, despite its name: the instance kinds
-`BG_RECT` to `BG_SLUG` (lines 14-26), the widget flags (27-32), `BuiGpuInst` (34-40: nine
+`BG_RECT` to `BG_SLUG` (lines 14-26), the widget flags (27-32), `BuiGpuInst` (34-40: eight
 `float[4]`: `rect`, `bounds`, `c0` to `c3`, `p`, `uv`, 128 bytes, matching the eight-element
 input layout at offsets 0 to 112 and the `sizeof(BuiGpuInst)` stride in `gpu_d3d11.c:347-352,
 1517`; the "144-byte instances" in `gpu/shaders/bui_ui.hlsl:4` is a stale comment; `p[0]` is the
@@ -225,13 +229,13 @@ do the same copy rather than refactor the other two (section 6.2 discusses shari
   frames, round rects, circles, ellipses, lines, triangles, polygon, widgets, widget bases,
   shadow, gradient, HSV, sphere, images bilinear and nearest and 1:1, clipping, text regular and
   bold) plus a textured-mesh band (16-86) on the CPU raster and on a GPU raster attached
-  **offscreen with a NULL handle, waiting for the device** (402-412). It runs twice, glyph atlas
-  then Slug (399-411). `compare` (191-228): a pixel is bad when any channel differs by more than
+  **offscreen with a NULL handle, waiting for the device** (409-410). It runs twice, glyph atlas
+  then Slug (407-408). `compare` (191-228): a pixel is bad when any channel differs by more than
   3; pass needs bad at most 0.2 percent of pixels (atlas run), or under 1 percent with gross
   (over 64) under 0.05 percent (Slug run), and the mesh band under 0.5 percent. Then `big_image`
   (269-330) checks an image above the atlas limit, `video_frames` (336-395) checks NV12 streams
   for both matrices, and `big_image(512)` forces tiling through `BUI_GPU_MAX_TEXTURE`.
-  **Without a device it prints "no GPU device, skipped" and passes** (405-408), which is what
+  **Without a device it prints "no GPU device, skipped" and passes** (410-413), which is what
   macOS CI shows today (`docs/macos-testing.md:245`). `BUI_PARITY_PPM=dir` writes the CPU, GPU
   and difference frames as PPM for inspection (3-4, 211-218): the right artefact to copy back to
   Linux.
@@ -423,11 +427,15 @@ per-backend copy.
 
 ### 5.4 Cocoa host changes (`kit_window_cocoa.m`)
 
-1. **A `CAMetalLayer` as a sublayer of the view's backing layer**, created in a new
-   `gpu_attach(win)` and passed to `BUI_raster_gpu_attach` in a `BuiGpuWindow` of kind
-   `BUI_GPU_WINDOW_COCOA`. The view
-   keeps drawing CPU frames through `drawRect:` into its own backing layer, so the first frames,
-   failure and device fallback need no view swap. The host owns the layer: `frame` = view bounds
+1. **Make the view layer-backed, then add a `CAMetalLayer` sublayer.** Set
+   `[view setWantsLayer:YES]` explicitly in `BK_window_new` (nothing does today, section 4;
+   that AppKit backs the view with a layer anyway is only inferred). The sublayer is created in
+   a new `gpu_attach(win)` and passed to `BUI_raster_gpu_attach` in a `BuiGpuWindow` of kind
+   `BUI_GPU_WINDOW_COCOA`. The view keeps drawing CPU frames through `drawRect:` into its own
+   backing layer, so the first frames, failure and device fallback need no view swap. This
+   is the one assumption the CPU-fallback story rests on and it needs a Mac to confirm
+   (section 7.4): a layer-backed `BUIKitView` must still receive `drawRect:` and show the CPU
+   frame, both before the sublayer exists and after it is removed. The host owns the layer: `frame` = view bounds
    in points, `contentsScale = win->px`, `opaque = !BUI_raster_alpha`, `pixelFormat` BGRA8,
    `autoresizingMask` width and height; it is added when the device switches over
    (`BUI_raster_gpu_poll` returned 1) and removed when the raster leaves GPU mode. The backend
@@ -492,11 +500,17 @@ one refresh per frame (`render_window` 1067-1083). For Metal:
 - `gpu/intern/gpu_d3d11.c:1693`: the stub guard gains `&& !defined(BUI_GPU_METAL)` (the Vulkan
   T0 adds `&& !defined(BUI_GPU_VK)` to the same line). `gpu_gl.c` is untouched (it is not
   compiled on Apple).
-- `kit/CMakeLists.txt:145`: add QuartzCore to the kit's frameworks (for `CAMetalLayer` in the
-  host).
-- `blenderui-sys/build.rs:102-117`: when `CARGO_FEATURE_GPU` is set on macOS, emit
-  `cargo:rustc-link-lib=framework=Metal` and `framework=QuartzCore`. These frameworks ship with
-  every macOS 11, like the AVFoundation trio.
+- `kit/CMakeLists.txt:145`: add QuartzCore to the kit's frameworks, and `BUI_GPU_METAL` to the
+  kit's compile definitions, when `BUI_GPU AND BUI_GPU_METAL`. The host's Metal code in
+  `kit_window_cocoa.m` (the `CAMetalLayer` import, `gpu_attach`, the GPU branches of `present`
+  and `drawRect:`) sits under `#ifdef BUI_GPU_METAL`; with `metal` off the host compiles as
+  today, links no QuartzCore, and `BK_window_set_gpu` stays a no-op. The X11 host uses the same
+  pattern for its GL path (`kit_window_x11.c:8-9`).
+- `blenderui-sys/build.rs:102-117`: when `CARGO_FEATURE_METAL` is set on macOS, emit
+  `cargo:rustc-link-lib=framework=Metal` and `framework=QuartzCore` (QuartzCore covers both the
+  backend's and the host's `CAMetalLayer` use). These frameworks ship with every macOS 11, like
+  the AVFoundation trio. The `metal` cargo feature is in `default`, so Dither and other users
+  get it unless they opt out.
 - `features.json`: mirror the Vulkan row: `{"name": "metal", "option": "BUI_GPU_METAL",
   "default": true, "group": "rendering", "requires": ["gpu"], "doc": "GPU renderer on
   Metal (macOS)"}`, plus `metal = []` in both Rust `Cargo.toml` feature lists and their
@@ -538,7 +552,7 @@ contract commit for both backends: the tagged `BuiGpuWindow` handle in `GPU_rast
 - `gpu/CMakeLists.txt`: the `APPLE AND BUI_GPU AND BUI_GPU_METAL` branch (section 5.6).
 - `features.json`: the `metal` row; `metal = []` in both `Cargo.toml`s; `features.js`.
 - `blenderui-sys/build.rs`: the Metal and QuartzCore frameworks under `CARGO_FEATURE_METAL`.
-- `kit/CMakeLists.txt`: QuartzCore for the host.
+- `kit/CMakeLists.txt`: QuartzCore and `BUI_GPU_METAL` for the host when the feature is on.
 - Empty `gpu/intern/gpu_metal.m`, `gpu_metal_tex.m`, `gpu_metal_intern.h` (the `struct BuiGpu`
   starting with `const BuiGpuOps *ops`, prefixed with `BUI_GPU_PREFIX(metal)`),
   `gpu/shaders/bui_ui.metal`, `build_metal.sh`, with stubs whose `create` returns NULL.
@@ -670,8 +684,9 @@ already opens windows there, but nothing checks the pixels on screen.
 ### 7.4 What cannot be verified without a Mac
 
 Compiling the Objective-C and MSL at all; the parity numbers; anything about `CAMetalLayer`
-presentation; multi-GPU Intel behaviour; the first-run shader compile time; the Intel runner
-question in 7.2. Without a person: scrub latency, smoothness during live resize, and the feel of
+presentation; that `drawRect:` CPU frames still show once the view is layer-backed, both
+without the Metal sublayer and under it after it is removed (section 5.4, step 1); multi-GPU
+Intel behaviour; the first-run shader compile time; the Intel runner question in 7.2. Without a person: scrub latency, smoothness during live resize, and the feel of
 vsync choices, which screenshots do not capture. A Linux machine can only review the code
 against the D3D11 and GL files.
 
