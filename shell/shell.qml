@@ -8,10 +8,31 @@ ShellRoot {
   Variants {
     model: Quickshell.screens
     delegate: Scope {
+      id: monitor
       required property var modelData
-      Capture.Toast { screen: modelData; outputName: modelData.name }
-      Capture.Selector { screen: modelData; outputName: modelData.name }
-      Capture.Overlay { screen: modelData; outputName: modelData.name }
+      Capture.Toast { screen: monitor.modelData; outputName: monitor.modelData.name }
+      LazyLoader {
+        id: picker
+        active: true
+        property QtObject boundWindow: null
+        function hold(window) {
+          ++Capture.State.boundPickers;
+          boundWindow = window;
+        }
+        onBoundWindowChanged: if (!boundWindow) release()
+        function release() {
+          --Capture.State.boundPickers;
+          Qt.callLater(() => active = true);
+        }
+        Component.onDestruction: if (boundWindow) --Capture.State.boundPickers
+        Capture.Selector {
+          screen: monitor.modelData
+          outputName: monitor.modelData.name
+          onBound: window => picker.hold(window)
+          onSpent: picker.active = false
+        }
+      }
+      Capture.Overlay { screen: monitor.modelData; outputName: monitor.modelData.name }
     }
   }
 }

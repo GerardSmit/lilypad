@@ -27,6 +27,12 @@ PanelWindow {
   readonly property Item frameItem: frameLoader.item
   readonly property bool frozen: frameItem !== null && frameItem.hasContent
   readonly property bool active: requested && frozen
+  property bool captureArmed: false
+  property bool captureBound: false
+  property bool grabPending: false
+  readonly property bool captureSpent: captureBound && !requested && !grabPending
+  signal bound(QtObject window)
+  signal spent
   required property string outputName
   readonly property string framePath: Capture.State.runtimeDir + "/freeze-" + outputName + ".ppm"
   readonly property string regionsPath: Capture.State.runtimeDir + "/regions-" + outputName + ".json"
@@ -78,7 +84,17 @@ PanelWindow {
     if (active) keys.forceActiveFocus();
   }
 
-  onRequestedChanged: if (requested) Capture.State.traceStep("picker requested on " + outputName)
+  function armCapture() {
+    Capture.State.traceStep("picker requested on " + outputName);
+    Qt.callLater(() => captureArmed = requested && !captureBound);
+  }
+
+  Component.onCompleted: if (requested) armCapture()
+  onRequestedChanged: {
+    if (requested) armCapture();
+    else captureArmed = false;
+  }
+  onCaptureSpentChanged: if (captureSpent) spent()
 
   onFullSizeChanged: {
     if (!active || !fullSize) return;
@@ -93,13 +109,18 @@ PanelWindow {
       return;
     }
     frameSaving = "saving";
+    grabPending = true;
     const grabbing = frameItem.grabToImage(result => {
+      Qt.callLater(() => root.grabPending = false);
       if (!root.active) return;
       const saved = result.saveToFile(root.framePath);
       Capture.State.traceStep("picker frame " + (saved ? "saved" : "not saved") + " on " + root.outputName);
       root.frameDone(saved);
     }, frameSize);
-    if (!grabbing) frameDone(false);
+    if (!grabbing) {
+      grabPending = false;
+      frameDone(false);
+    }
   }
 
   function frameDone(saved) {
@@ -266,7 +287,11 @@ PanelWindow {
     Loader {
       id: frameLoader
       anchors.fill: parent
-      active: root.requested
+      active: root.requested && root.captureArmed || root.grabPending
+      onLoaded: {
+        root.captureBound = true;
+        root.bound(Window.window);
+      }
       sourceComponent: ScreencopyView {
         captureSource: root.screen
         live: false

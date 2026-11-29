@@ -26,6 +26,7 @@ PanelWindow {
   property real offset: cardWidth + edge
   readonly property bool showing: mine || offset < cardWidth + edge - 0.5
 
+  visible: showing && Capture.State.pickerReleased
   color: "transparent"
   anchors { right: true; bottom: true }
   margins.bottom: edge
