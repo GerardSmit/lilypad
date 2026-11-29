@@ -24,13 +24,15 @@ PanelWindow {
   property bool leaving: false
   // Horizontal offset of the card: 0 is resting, cardWidth + edge is off-screen.
   property real offset: cardWidth + edge
+  readonly property bool showing: mine || offset < cardWidth + edge - 0.5
 
   color: "transparent"
-  visible: mine || offset < cardWidth + edge - 0.5
   anchors { right: true; bottom: true }
   margins.bottom: edge
-  implicitWidth: cardWidth + edge
-  implicitHeight: cardHeight + 12
+  implicitWidth: showing ? cardWidth + edge : 1
+  implicitHeight: showing ? cardHeight + 12 : 1
+  mask: Region { width: root.showing ? root.width : 0; height: root.showing ? root.height : 0 }
+  onShowingChanged: Capture.State.traceStep("toast " + (showing ? "shown" : "hidden") + " on " + outputName)
   WlrLayershell.layer: WlrLayer.Overlay
   WlrLayershell.namespace: "lilypad-toast"
   // A client only sees modifiers while it has the keyboard, so a click brings it here for Ctrl.
@@ -93,6 +95,7 @@ PanelWindow {
     y: 6
     width: root.cardWidth
     height: root.cardHeight
+    visible: root.showing
     opacity: 1 - Math.max(0, root.offset) / (root.cardWidth + root.edge) * 0.6
 
     Rectangle {

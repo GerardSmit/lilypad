@@ -26,7 +26,8 @@ PanelWindow {
   readonly property bool active: Capture.State.selecting
   required property string outputName
   readonly property string framePath: Capture.State.runtimeDir + "/freeze-" + outputName + ".ppm"
-  readonly property real scale: screen && width > 0 && frame.implicitWidth > 0 ? frame.implicitWidth / width : 1
+  readonly property real scale: screen && screen.width > 0 && frame.implicitWidth > 0 ? frame.implicitWidth / screen.width : 1
+  readonly property bool fullSize: screen !== null && width === screen.width && height === screen.height
   readonly property bool annotating: Capture.State.pickerDraws
   readonly property bool screenshot: Capture.State.selectMode === "image"
   readonly property bool drawMode: annotating && Capture.State.drawTool !== ""
@@ -44,9 +45,11 @@ PanelWindow {
       ? candidates[Math.min(level, candidates.length - 1)] : Qt.rect(0, 0, width, height)
   readonly property rect shown: dragging || chosen ? selection : hovered
 
-  visible: active
   color: "transparent"
-  anchors { left: true; right: true; top: true; bottom: true }
+  anchors { left: true; top: true; right: active; bottom: active }
+  implicitWidth: 1
+  implicitHeight: 1
+  mask: Region { width: root.active ? root.width : 0; height: root.active ? root.height : 0 }
   WlrLayershell.layer: WlrLayer.Overlay
   WlrLayershell.namespace: "lilypad-select"
   WlrLayershell.keyboardFocus: active ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
@@ -60,11 +63,14 @@ PanelWindow {
     chosen = false;
     editor.reset();
     cursor = Qt.point(-1, -1);
+    Capture.State.traceStep("picker " + (active ? "requested" : "closed") + " on " + outputName);
     if (active) {
       regionFile.reload();
       keys.forceActiveFocus();
     }
   }
+
+  onFullSizeChanged: if (active && fullSize) Capture.State.traceStep("picker full size on " + outputName)
 
   Connections {
     target: Capture.State
@@ -186,6 +192,7 @@ PanelWindow {
   Item {
     id: backdrop
     anchors.fill: parent
+    visible: root.active
 
     Image {
       id: frame
@@ -194,6 +201,7 @@ PanelWindow {
       cache: false
       smooth: false
       asynchronous: false
+      onStatusChanged: if (status === Image.Ready) Capture.State.traceStep("picker frame decoded on " + root.outputName)
     }
 
     // Drawings sit on the frame, under the dimming of a region being dragged out.
@@ -226,7 +234,7 @@ PanelWindow {
 
   // Outline: hovered element or the region being dragged. Hidden while drawing.
   Rectangle {
-    visible: root.cursor.x >= 0 && !editor.drawing && (root.dragging || root.chosen || root.candidates.length > 0)
+    visible: root.active && root.cursor.x >= 0 && !editor.drawing && (root.dragging || root.chosen || root.candidates.length > 0)
     x: root.shown.x - 1
     y: root.shown.y - 1
     width: root.shown.width + 2
@@ -243,7 +251,7 @@ PanelWindow {
 
   // Size label
   Rectangle {
-    visible: root.cursor.x >= 0 && !root.chosen && !root.drawMode
+    visible: root.active && root.cursor.x >= 0 && !root.chosen && !root.drawMode
     readonly property bool below: root.shown.y + root.shown.height + height + 8 < root.height
     x: Math.max(4, Math.min(root.width - width - 4, root.shown.x))
     y: below ? root.shown.y + root.shown.height + 6 : Math.max(4, root.shown.y - height - 6)
@@ -273,7 +281,7 @@ PanelWindow {
   // Picking: hover, click, drag, scroll.
   MouseArea {
     anchors.fill: parent
-    enabled: !root.drawMode
+    enabled: root.active && !root.drawMode
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     cursorShape: Qt.CrossCursor
@@ -312,7 +320,7 @@ PanelWindow {
   // Drawing, while a tool is picked.
   MouseArea {
     anchors.fill: parent
-    enabled: root.drawMode && !root.chosen && !editor.baking
+    enabled: root.active && root.drawMode && !root.chosen && !editor.baking
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     cursorShape: Capture.State.drawTool === "text" ? Qt.IBeamCursor : Qt.CrossCursor

@@ -1,2 +1,3 @@
 bin/lilypad-regions
 dist/
+__pycache__/

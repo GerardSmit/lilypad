@@ -48,6 +48,24 @@ SLURP_STYLE = ["-b", "00000059", "-c", "ffffffd9", "-s", "ffffff14", "-w", "1", 
                "-F", "Segoe UI Variable"]
 VIDEO_EXTS = {".mp4", ".webm", ".gif", ".mkv"}
 GRIM_PNG_LEVEL = "1"
+TRACING = os.environ.get("LILYPAD_TRACE") == "1"
+
+
+def trace(step, since):
+    if TRACING:
+        print(f"lilypad-trace {time.time() * 1000:.0f} {step}: {(time.monotonic() - since) * 1000:.0f} ms",
+              file=sys.stderr, flush=True)
+
+
+def wait_traced(procs, step, since):
+    pending = dict(procs)
+    while pending:
+        for name, proc in list(pending.items()):
+            if proc.poll() is not None:
+                trace(f"{step} {name}", since)
+                del pending[name]
+        if pending:
+            time.sleep(0.005)
 
 
 def run(*args, **kwargs):
@@ -172,20 +190,22 @@ def select_region(mode="region"):
     outs = niri("outputs")
     names = [n for n, o in outs.items() if o.get("logical")]
     frames = {n: RUNTIME / f"freeze-{n}.ppm" for n in names}
-    for proc in [subprocess.Popen(["grim", "-t", "ppm", "-o", n, str(frames[n])]) for n in names]:
-        proc.wait()
-    detectors = [subprocess.Popen(["sh", "-c", '"$1" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "_",
-                                   str(REGIONS), str(frames[n]), str(RUNTIME / f"regions-{n}.json")])
-                 for n in names]
-    for proc in detectors:
-        proc.wait()
+    started = time.monotonic()
+    wait_traced({n: subprocess.Popen(["grim", "-t", "ppm", "-o", n, str(frames[n])]) for n in names},
+                "grim", started)
+    started = time.monotonic()
+    wait_traced({n: subprocess.Popen(["sh", "-c", '"$1" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "_",
+                                      str(REGIONS), str(frames[n]), str(RUNTIME / f"regions-{n}.json")])
+                 for n in names}, "detection", started)
 
     token = f"{os.getpid()}-{time.monotonic_ns()}"
     reply = RUNTIME / f"selection-{token}"
+    started = time.monotonic()
     if mode == "region":
         asked = shell("select", token)
     else:
         asked = shell("selectImage" if mode == "image" else "selectRecord", token, focused_output())
+    trace("ipc select", started)
     if not asked:
         return select_with_slurp()
     deadline = time.monotonic() + 600
@@ -203,6 +223,7 @@ def select_region(mode="region"):
                 if not reply.exists():
                     return None
         time.sleep(0.02)
+    trace("overlay reply, including your pick", started)
     answer = reply.read_text().split()
     reply.unlink(missing_ok=True)
     if not answer or answer[0] == "cancel" or answer[0] not in frames:
@@ -225,15 +246,21 @@ def cleanup_frames():
 
 
 def finish_image(path, output):
+    started = time.monotonic()
     run("sh", "-c", 'wl-copy --type image/png < "$1"', "_", str(path))
+    trace("wl-copy", started)
+    started = time.monotonic()
     shell("present", path, path, "image", output)
+    trace("present", started)
 
 
 def capture_screen():
     SHOTS.mkdir(parents=True, exist_ok=True)
     output = focused_output()
     path = SHOTS / f"Screenshot {stamp()}.png"
+    started = time.monotonic()
     run("grim", "-l", GRIM_PNG_LEVEL, "-o", output, str(path))
+    trace(f"grim {output}", started)
     finish_image(path, output)
 
 
@@ -244,6 +271,7 @@ def capture_region():
         return
     SHOTS.mkdir(parents=True, exist_ok=True)
     path = SHOTS / f"Screenshot {stamp()}.png"
+    started = time.monotonic()
     if sel.frame:
         # Crop the frozen frame, so you get exactly what you saw while picking
         # (with whatever was drawn on it).
@@ -252,6 +280,7 @@ def capture_region():
         run(REGIONS, "--crop", crop, str(sel.annotated or sel.frame), str(path))
     else:
         run("grim", "-l", GRIM_PNG_LEVEL, "-g", f"{sel.gx},{sel.gy} {sel.w}x{sel.h}", str(path))
+    trace("crop", started)
     cleanup_frames()
     finish_image(path, sel.output)
 
@@ -270,11 +299,15 @@ def capture_window():
     timeout.start()
     try:
         events.stdout.readline()
+        started = time.monotonic()
         run("niri", "msg", "action", "screenshot-window", "--id", str(window["id"]),
             "--path", str(path), "--write-to-disk", "true")
         for line in events.stdout:
             if "ScreenshotCaptured" in json.loads(line):
+                trace("niri screenshot-window", started)
+                started = time.monotonic()
                 shell("present", path, path, "image", focused_output())
+                trace("present", started)
                 break
     finally:
         timeout.cancel()

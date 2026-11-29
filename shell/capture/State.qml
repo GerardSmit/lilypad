@@ -9,6 +9,11 @@ Singleton {
   id: root
   readonly property string tool: Quickshell.shellDir + "/../bin/lilypad"
   readonly property string runtimeDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/lilypad"
+  readonly property bool tracing: Quickshell.env("LILYPAD_TRACE") === "1"
+
+  function traceStep(step) {
+    if (tracing) console.info("lilypad-trace", Date.now(), step);
+  }
 
   // Region picker: lilypad asks for a selection and waits for the reply file.
   property bool selecting: false
