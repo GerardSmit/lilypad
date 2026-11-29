@@ -15,7 +15,6 @@
 """
 import datetime
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -44,7 +43,16 @@ RECORDING = RUNTIME / "recording.json"
 BIN = Path(__file__).resolve().parent
 REGIONS = BIN / "lilypad-regions"
 QS = ["qs", "-p", str(BIN.parent / "shell")]
-SHELL_SOCKET = RUNTIME / f"shell-{hashlib.md5(str(BIN.parent / 'shell').encode()).hexdigest()[:8]}.sock"
+
+
+def fnv1a32_hex(text):
+    value = 0x811C9DC5
+    for byte in text.encode():
+        value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return f"{value:08x}"
+
+
+SHELL_SOCKET = RUNTIME / f"shell-{fnv1a32_hex(str(BIN.parent / 'shell').rstrip('/'))}.sock"
 NIRI_REQUESTS = {"outputs": "Outputs", "workspaces": "Workspaces", "windows": "Windows",
                  "focused-output": "FocusedOutput"}
 
@@ -228,7 +236,6 @@ def select_region(mode="region", awaited=None):
         except BlockingIOError:
             return None  # a picker is already open
 
-        cleanup_frames()
         token = f"{os.getpid()}-{time.monotonic_ns()}"
         if mode == "region":
             asked = shell("select", token)
