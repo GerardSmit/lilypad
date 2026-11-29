@@ -9,6 +9,8 @@ Singleton {
   id: root
   readonly property string tool: Quickshell.shellDir + "/../bin/lilypad"
   readonly property string runtimeDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/lilypad"
+  readonly property string regionsTool: Quickshell.shellDir + "/../bin/lilypad-regions"
+  readonly property string socketPath: runtimeDir + "/shell-" + Qt.md5(Quickshell.shellDir.replace(/\/+$/, "")).slice(0, 8) + ".sock"
   readonly property bool tracing: Quickshell.env("LILYPAD_TRACE") === "1"
 
   function traceStep(step) {
@@ -220,7 +222,42 @@ Singleton {
     onTriggered: root.notice = ""
   }
 
+  function answerSocketLine(line) {
+    try {
+      const call = JSON.parse(line);
+      const command = ipc[call[0]];
+      if (typeof command !== "function") return "error";
+      traceStep("socket " + call[0]);
+      const result = command.apply(ipc, call.slice(1));
+      return "ok\t" + (result === undefined ? "" : result);
+    } catch (error) {
+      return "error";
+    }
+  }
+
+  Process {
+    running: true
+    command: ["sh", "-c", 'mkdir -p "$1" && rm -f "$2"', "_", root.runtimeDir, root.socketPath]
+    onExited: socketServer.active = true
+  }
+
+  SocketServer {
+    id: socketServer
+    active: false
+    path: root.socketPath
+    handler: Socket {
+      id: client
+      parser: SplitParser {
+        onRead: line => {
+          client.write(root.answerSocketLine(line) + "\n");
+          client.flush();
+        }
+      }
+    }
+  }
+
   IpcHandler {
+    id: ipc
     target: "capture"
     // The token of the picker that's open, or "" (lilypad polls this, so a picker lost
     // to a shell reload cancels its capture at once instead of holding the lock for minutes).

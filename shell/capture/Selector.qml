@@ -23,10 +23,15 @@ import ".." as Shell
 PanelWindow {
   id: root
 
-  readonly property bool active: Capture.State.selecting
+  readonly property bool requested: Capture.State.selecting
+  readonly property Item frameItem: frameLoader.item
+  readonly property bool frozen: frameItem !== null && frameItem.hasContent
+  readonly property bool active: requested && frozen
   required property string outputName
   readonly property string framePath: Capture.State.runtimeDir + "/freeze-" + outputName + ".ppm"
-  readonly property real scale: screen && screen.width > 0 && frame.implicitWidth > 0 ? frame.implicitWidth / screen.width : 1
+  readonly property string regionsPath: Capture.State.runtimeDir + "/regions-" + outputName + ".json"
+  readonly property size frameSize: frameItem !== null ? frameItem.sourceSize : Qt.size(0, 0)
+  readonly property real scale: screen && screen.width > 0 && frameSize.width > 0 ? frameSize.width / screen.width : 1
   readonly property bool fullSize: screen !== null && width === screen.width && height === screen.height
   readonly property bool annotating: Capture.State.pickerDraws
   readonly property bool screenshot: Capture.State.selectMode === "image"
@@ -40,6 +45,9 @@ PanelWindow {
   property point dragStart
   property rect selection: Qt.rect(0, 0, 0, 0)
   property bool chosen: false
+  property string frameSaving: "idle"
+  property var afterFrameSaved: null
+  property bool regionsReady: false
 
   readonly property rect hovered: candidates.length > 0
       ? candidates[Math.min(level, candidates.length - 1)] : Qt.rect(0, 0, width, height)
@@ -61,16 +69,72 @@ PanelWindow {
     level = 0;
     dragging = false;
     chosen = false;
+    frameSaving = "idle";
+    afterFrameSaved = null;
+    regionsReady = false;
     editor.reset();
     cursor = Qt.point(-1, -1);
-    Capture.State.traceStep("picker " + (active ? "requested" : "closed") + " on " + outputName);
-    if (active) {
-      regionFile.reload();
-      keys.forceActiveFocus();
+    Capture.State.traceStep("picker " + (active ? "frozen" : "closed") + " on " + outputName);
+    if (active) keys.forceActiveFocus();
+  }
+
+  onRequestedChanged: if (requested) Capture.State.traceStep("picker requested on " + outputName)
+
+  onFullSizeChanged: {
+    if (!active || !fullSize) return;
+    Capture.State.traceStep("picker full size on " + outputName);
+    saveFrame();
+  }
+
+  function saveFrame() {
+    if (frameSaving !== "idle") return;
+    frameSaving = "saving";
+    const grabbing = frameItem.grabToImage(result => {
+      if (!root.active) return;
+      const saved = result.saveToFile(root.framePath);
+      Capture.State.traceStep("picker frame " + (saved ? "saved" : "not saved") + " on " + root.outputName);
+      root.frameDone(saved);
+    }, frameSize);
+    if (!grabbing) frameDone(false);
+  }
+
+  function frameDone(saved) {
+    frameSaving = saved ? "saved" : "failed";
+    if (saved) detector.running = true;
+    const waiting = afterFrameSaved;
+    afterFrameSaved = null;
+    if (waiting) waiting();
+  }
+
+  function whenFrameSaved(then) {
+    if (frameSaving === "saved" || frameSaving === "failed") then();
+    else afterFrameSaved = then;
+  }
+
+  Timer {
+    interval: 1000
+    running: root.requested && !root.frozen && root.frameItem !== null
+    onTriggered: root.frameItem.captureFrame()
+  }
+
+  Timer {
+    interval: 3000
+    running: root.requested && !root.frozen
+    onTriggered: {
+      Capture.State.traceStep("picker never froze on " + root.outputName);
+      Capture.State.finishSelection("cancel");
     }
   }
 
-  onFullSizeChanged: if (active && fullSize) Capture.State.traceStep("picker full size on " + outputName)
+  Process {
+    id: detector
+    command: ["sh", "-c", '"$1" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "_",
+        Capture.State.regionsTool, root.framePath, root.regionsPath]
+    onExited: code => {
+      Capture.State.traceStep("picker regions " + (code === 0 ? "ready" : "failed") + " on " + root.outputName);
+      if (root.active && code === 0) root.regionsReady = true;
+    }
+  }
 
   Connections {
     target: Capture.State
@@ -87,10 +151,8 @@ PanelWindow {
 
   FileView {
     id: regionFile
-    path: root.active ? Capture.State.runtimeDir + "/regions-" + root.outputName + ".json" : ""
-    watchChanges: true
+    path: root.regionsReady ? root.regionsPath : ""
     printErrors: false
-    onFileChanged: reload()
     onLoaded: {
       try {
         const s = root.scale;
@@ -146,7 +208,7 @@ PanelWindow {
       return;
     }
     if (!screenshot || !editor.dirty) {
-      reply("");
+      whenFrameSaved(() => reply(""));
       return;
     }
     const path = Capture.State.runtimeDir + "/annotated-" + Capture.State.selectionToken + ".ppm";
@@ -194,14 +256,16 @@ PanelWindow {
     anchors.fill: parent
     visible: root.active
 
-    Image {
-      id: frame
+    Loader {
+      id: frameLoader
       anchors.fill: parent
-      source: root.active ? "file://" + root.framePath : ""
-      cache: false
-      smooth: false
-      asynchronous: false
-      onStatusChanged: if (status === Image.Ready) Capture.State.traceStep("picker frame decoded on " + root.outputName)
+      active: root.requested
+      sourceComponent: ScreencopyView {
+        captureSource: root.screen
+        live: false
+        paintCursor: false
+        smooth: false
+      }
     }
 
     // Drawings sit on the frame, under the dimming of a region being dragged out.
@@ -210,7 +274,7 @@ PanelWindow {
       anchors.fill: parent
       visible: root.annotating
       outputName: root.outputName
-      frame: frame
+      frame: root.frameItem
       pixelScale: root.scale
     }
 

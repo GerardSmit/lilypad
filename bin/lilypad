@@ -15,10 +15,12 @@
 """
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -42,6 +44,9 @@ RECORDING = RUNTIME / "recording.json"
 BIN = Path(__file__).resolve().parent
 REGIONS = BIN / "lilypad-regions"
 QS = ["qs", "-p", str(BIN.parent / "shell")]
+SHELL_SOCKET = RUNTIME / f"shell-{hashlib.md5(str(BIN.parent / 'shell').encode()).hexdigest()[:8]}.sock"
+NIRI_REQUESTS = {"outputs": "Outputs", "workspaces": "Workspaces", "windows": "Windows",
+                 "focused-output": "FocusedOutput"}
 
 RECORD_FPS = str(CONFIG.get("fps", 60))
 SLURP_STYLE = ["-b", "00000059", "-c", "ffffffd9", "-s", "ffffff14", "-w", "1", "-d",
@@ -57,22 +62,35 @@ def trace(step, since):
               file=sys.stderr, flush=True)
 
 
-def wait_traced(procs, step, since):
-    pending = dict(procs)
-    while pending:
-        for name, proc in list(pending.items()):
-            if proc.poll() is not None:
-                trace(f"{step} {name}", since)
-                del pending[name]
-        if pending:
-            time.sleep(0.005)
-
-
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
+def unix_request(path, line, timeout=2):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(timeout)
+            conn.connect(str(path))
+            conn.sendall(line.encode() + b"\n")
+            reply = b""
+            while not reply.endswith(b"\n"):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                reply += chunk
+    except OSError:
+        return None
+    return reply.decode().rstrip("\n")
+
+
 def niri(*args):
+    request = NIRI_REQUESTS.get(args[0]) if len(args) == 1 else None
+    if request and os.environ.get("NIRI_SOCKET"):
+        reply = unix_request(os.environ["NIRI_SOCKET"], json.dumps(request))
+        try:
+            return json.loads(reply)["Ok"][request]
+        except (TypeError, ValueError, KeyError):
+            pass
     return json.loads(subprocess.run(["niri", "msg", "-j", *args], check=True,
                                      capture_output=True, text=True).stdout)
 
@@ -81,9 +99,23 @@ def stamp():
     return datetime.datetime.now().strftime("%Y-%m-%d at %H.%M.%S")
 
 
+def shell_socket(*args):
+    reply = unix_request(SHELL_SOCKET, json.dumps([str(a) for a in args]))
+    if reply is None:
+        return None
+    status, _, value = reply.partition("\t")
+    return value if status == "ok" else None
+
+
 def ipc(*args):
-    return subprocess.run([*QS, "ipc", "call", "capture", *map(str, args)],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    started = time.monotonic()
+    if shell_socket(*args) is not None:
+        trace(f"{args[0]} via socket", started)
+        return True
+    answered = subprocess.run([*QS, "ipc", "call", "capture", *map(str, args)],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    trace(f"{args[0]} via qs ipc", started)
+    return answered
 
 
 def start_shell():
@@ -107,13 +139,18 @@ def shell(*args):
 def shell_selection():
     """The token of the shell's open picker, "" for none, or None if the shell can't say
     (unreachable): then keep waiting."""
-    try:
-        r = subprocess.run([*QS, "ipc", "call", "capture", "selection"],
-                           capture_output=True, text=True, timeout=2)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    out = r.stdout.strip()
-    if r.returncode != 0 or (out and not re.fullmatch(r"\d+-\d+", out)):
+    out = shell_socket("selection")
+    if out is None:
+        try:
+            r = subprocess.run([*QS, "ipc", "call", "capture", "selection"],
+                               capture_output=True, text=True, timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode != 0:
+            return None
+        out = r.stdout
+    out = out.strip()
+    if out and not re.fullmatch(r"\d+-\d+", out):
         return None
     return out
 
@@ -187,17 +224,7 @@ def select_region(mode="region"):
     except BlockingIOError:
         return None  # a picker is already open
 
-    outs = niri("outputs")
-    names = [n for n, o in outs.items() if o.get("logical")]
-    frames = {n: RUNTIME / f"freeze-{n}.ppm" for n in names}
-    started = time.monotonic()
-    wait_traced({n: subprocess.Popen(["grim", "-t", "ppm", "-o", n, str(frames[n])]) for n in names},
-                "grim", started)
-    started = time.monotonic()
-    wait_traced({n: subprocess.Popen(["sh", "-c", '"$1" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "_",
-                                      str(REGIONS), str(frames[n]), str(RUNTIME / f"regions-{n}.json")])
-                 for n in names}, "detection", started)
-
+    cleanup_frames()
     token = f"{os.getpid()}-{time.monotonic_ns()}"
     reply = RUNTIME / f"selection-{token}"
     started = time.monotonic()
@@ -208,6 +235,8 @@ def select_region(mode="region"):
     trace("ipc select", started)
     if not asked:
         return select_with_slurp()
+    outs = niri("outputs")
+    frames = {n: RUNTIME / f"freeze-{n}.ppm" for n, o in outs.items() if o.get("logical")}
     deadline = time.monotonic() + 600
     next_check = time.monotonic() + 1.0
     while not reply.exists():
@@ -233,7 +262,8 @@ def select_region(mode="region"):
     annotated = Path(answer[5]) if len(answer) > 5 else None
     if annotated and (annotated.parent != RUNTIME or not annotated.is_file()):
         annotated = None
-    return Selection(name, x, y, w, h, frames[name], outs[name]["logical"]["scale"], annotated)
+    frame = frames[name] if frames[name].is_file() else None
+    return Selection(name, x, y, w, h, frame, outs[name]["logical"]["scale"], annotated)
 
 
 def cleanup_frames():
@@ -272,7 +302,7 @@ def capture_region():
     SHOTS.mkdir(parents=True, exist_ok=True)
     path = SHOTS / f"Screenshot {stamp()}.png"
     started = time.monotonic()
-    if sel.frame:
+    if sel.annotated or sel.frame:
         # Crop the frozen frame, so you get exactly what you saw while picking
         # (with whatever was drawn on it).
         k = sel.scale
