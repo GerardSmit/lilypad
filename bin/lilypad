@@ -47,6 +47,7 @@ RECORD_FPS = str(CONFIG.get("fps", 60))
 SLURP_STYLE = ["-b", "00000059", "-c", "ffffffd9", "-s", "ffffff14", "-w", "1", "-d",
                "-F", "Segoe UI Variable"]
 VIDEO_EXTS = {".mp4", ".webm", ".gif", ".mkv"}
+GRIM_PNG_LEVEL = "1"
 
 
 def run(*args, **kwargs):
@@ -232,7 +233,7 @@ def capture_screen():
     SHOTS.mkdir(parents=True, exist_ok=True)
     output = focused_output()
     path = SHOTS / f"Screenshot {stamp()}.png"
-    run("grim", "-o", output, str(path))
+    run("grim", "-l", GRIM_PNG_LEVEL, "-o", output, str(path))
     finish_image(path, output)
 
 
@@ -250,7 +251,7 @@ def capture_region():
         crop = f"{round(sel.w * k)}x{round(sel.h * k)}+{round(sel.x * k)}+{round(sel.y * k)}"
         run(REGIONS, "--crop", crop, str(sel.annotated or sel.frame), str(path))
     else:
-        run("grim", "-g", f"{sel.gx},{sel.gy} {sel.w}x{sel.h}", str(path))
+        run("grim", "-l", GRIM_PNG_LEVEL, "-g", f"{sel.gx},{sel.gy} {sel.w}x{sel.h}", str(path))
     cleanup_frames()
     finish_image(path, sel.output)
 

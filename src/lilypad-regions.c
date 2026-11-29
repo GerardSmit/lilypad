@@ -27,6 +27,7 @@
 #define DIVIDER 4          // widest separator line between two parts of one element
 #define MAX_BOXES 8192     // cap on boxes after joining
 #define NEST_RATIO 1.25    // drop a box when a box around it is at most this much bigger
+#define PNG_ZLIB_LEVEL Z_BEST_SPEED
 
 static uint32_t *parent;
 
@@ -151,7 +152,7 @@ static int crop(const char *geometry, const char *in, const char *out) {
       }
     }
   }
-  if (compress2(packed, &packed_size, raw, raw_size, 6) != Z_OK) {
+  if (compress2(packed, &packed_size, raw, raw_size, PNG_ZLIB_LEVEL) != Z_OK) {
     fprintf(stderr, "compress failed\n");
     return 1;
   }
