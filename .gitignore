@@ -1,3 +1,4 @@
 bin/lilypad-regions
+bin/lilypad-pick
 dist/
 __pycache__/

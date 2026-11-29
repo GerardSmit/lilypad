@@ -12,3 +12,7 @@ esac
 cc -O2 -Wall -Wextra -fstack-protector-strong -fstack-clash-protection $branches \
   -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -Wl,-z,relro,-z,now -Wl,--as-needed "$@" \
   -o "$repo/bin/lilypad-regions" "$repo/src/lilypad-regions.c" -lz
+# shellcheck disable=SC2086
+cc -O2 -Wall -Wextra -fstack-protector-strong -fstack-clash-protection $branches \
+  -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -Wl,-z,relro,-z,now -Wl,--as-needed "$@" \
+  -o "$repo/bin/lilypad-pick" "$repo/src/lilypad-pick.c"
