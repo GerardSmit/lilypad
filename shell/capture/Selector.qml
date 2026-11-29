@@ -23,10 +23,16 @@ import ".." as Shell
 PanelWindow {
   id: root
 
-  readonly property bool active: Capture.State.selecting
+  readonly property bool requested: Capture.State.selecting
+  readonly property Item frameItem: frameLoader.item
+  readonly property bool frozen: frameItem !== null && frameItem.hasContent
+  readonly property bool active: requested && frozen
   required property string outputName
   readonly property string framePath: Capture.State.runtimeDir + "/freeze-" + outputName + ".ppm"
-  readonly property real scale: screen && width > 0 && frame.implicitWidth > 0 ? frame.implicitWidth / width : 1
+  readonly property string regionsPath: Capture.State.runtimeDir + "/regions-" + outputName + ".json"
+  readonly property size frameSize: frameItem !== null ? frameItem.sourceSize : Qt.size(0, 0)
+  readonly property real scale: screen && screen.width > 0 && frameSize.width > 0 ? frameSize.width / screen.width : 1
+  readonly property bool fullSize: screen !== null && width === screen.width && height === screen.height
   readonly property bool annotating: Capture.State.pickerDraws
   readonly property bool screenshot: Capture.State.selectMode === "image"
   readonly property bool drawMode: annotating && Capture.State.drawTool !== ""
@@ -39,14 +45,19 @@ PanelWindow {
   property point dragStart
   property rect selection: Qt.rect(0, 0, 0, 0)
   property bool chosen: false
+  property string frameSaving: "idle"
+  property var afterFrameSaved: null
+  property bool regionsReady: false
 
   readonly property rect hovered: candidates.length > 0
       ? candidates[Math.min(level, candidates.length - 1)] : Qt.rect(0, 0, width, height)
   readonly property rect shown: dragging || chosen ? selection : hovered
 
-  visible: active
   color: "transparent"
-  anchors { left: true; right: true; top: true; bottom: true }
+  anchors { left: true; top: true; right: active; bottom: active }
+  implicitWidth: 1
+  implicitHeight: 1
+  mask: Region { width: root.active ? root.width : 0; height: root.active ? root.height : 0 }
   WlrLayershell.layer: WlrLayer.Overlay
   WlrLayershell.namespace: "lilypad-select"
   WlrLayershell.keyboardFocus: active ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
@@ -58,11 +69,70 @@ PanelWindow {
     level = 0;
     dragging = false;
     chosen = false;
+    frameSaving = "idle";
+    afterFrameSaved = null;
+    regionsReady = false;
     editor.reset();
     cursor = Qt.point(-1, -1);
-    if (active) {
-      regionFile.reload();
-      keys.forceActiveFocus();
+    Capture.State.traceStep("picker " + (active ? "frozen" : "closed") + " on " + outputName);
+    if (active) keys.forceActiveFocus();
+  }
+
+  onRequestedChanged: if (requested) Capture.State.traceStep("picker requested on " + outputName)
+
+  onFullSizeChanged: {
+    if (!active || !fullSize) return;
+    Capture.State.traceStep("picker full size on " + outputName);
+    saveFrame();
+  }
+
+  function saveFrame() {
+    if (frameSaving !== "idle") return;
+    frameSaving = "saving";
+    const grabbing = frameItem.grabToImage(result => {
+      if (!root.active) return;
+      const saved = result.saveToFile(root.framePath);
+      Capture.State.traceStep("picker frame " + (saved ? "saved" : "not saved") + " on " + root.outputName);
+      root.frameDone(saved);
+    }, frameSize);
+    if (!grabbing) frameDone(false);
+  }
+
+  function frameDone(saved) {
+    frameSaving = saved ? "saved" : "failed";
+    if (saved) detector.running = true;
+    const waiting = afterFrameSaved;
+    afterFrameSaved = null;
+    if (waiting) waiting();
+  }
+
+  function whenFrameSaved(then) {
+    if (frameSaving === "saved" || frameSaving === "failed") then();
+    else afterFrameSaved = then;
+  }
+
+  Timer {
+    interval: 1000
+    running: root.requested && !root.frozen && root.frameItem !== null
+    onTriggered: root.frameItem.captureFrame()
+  }
+
+  Timer {
+    interval: 3000
+    running: root.requested && !root.frozen
+    onTriggered: {
+      Capture.State.traceStep("picker never froze on " + root.outputName);
+      Capture.State.finishSelection("cancel");
+    }
+  }
+
+  Process {
+    id: detector
+    command: ["sh", "-c", '"$1" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "_",
+        Capture.State.regionsTool, root.framePath, root.regionsPath]
+    onExited: code => {
+      Capture.State.traceStep("picker regions " + (code === 0 ? "ready" : "failed") + " on " + root.outputName);
+      if (root.active && code === 0) root.regionsReady = true;
     }
   }
 
@@ -81,10 +151,8 @@ PanelWindow {
 
   FileView {
     id: regionFile
-    path: root.active ? Capture.State.runtimeDir + "/regions-" + root.outputName + ".json" : ""
-    watchChanges: true
+    path: root.regionsReady ? root.regionsPath : ""
     printErrors: false
-    onFileChanged: reload()
     onLoaded: {
       try {
         const s = root.scale;
@@ -140,7 +208,7 @@ PanelWindow {
       return;
     }
     if (!screenshot || !editor.dirty) {
-      reply("");
+      whenFrameSaved(() => reply(""));
       return;
     }
     const path = Capture.State.runtimeDir + "/annotated-" + Capture.State.selectionToken + ".ppm";
@@ -186,14 +254,18 @@ PanelWindow {
   Item {
     id: backdrop
     anchors.fill: parent
+    visible: root.active
 
-    Image {
-      id: frame
+    Loader {
+      id: frameLoader
       anchors.fill: parent
-      source: root.active ? "file://" + root.framePath : ""
-      cache: false
-      smooth: false
-      asynchronous: false
+      active: root.requested
+      sourceComponent: ScreencopyView {
+        captureSource: root.screen
+        live: false
+        paintCursor: false
+        smooth: false
+      }
     }
 
     // Drawings sit on the frame, under the dimming of a region being dragged out.
@@ -202,7 +274,7 @@ PanelWindow {
       anchors.fill: parent
       visible: root.annotating
       outputName: root.outputName
-      frame: frame
+      frame: root.frameItem
       pixelScale: root.scale
     }
 
@@ -226,7 +298,7 @@ PanelWindow {
 
   // Outline: hovered element or the region being dragged. Hidden while drawing.
   Rectangle {
-    visible: root.cursor.x >= 0 && !editor.drawing && (root.dragging || root.chosen || root.candidates.length > 0)
+    visible: root.active && root.cursor.x >= 0 && !editor.drawing && (root.dragging || root.chosen || root.candidates.length > 0)
     x: root.shown.x - 1
     y: root.shown.y - 1
     width: root.shown.width + 2
@@ -243,7 +315,7 @@ PanelWindow {
 
   // Size label
   Rectangle {
-    visible: root.cursor.x >= 0 && !root.chosen && !root.drawMode
+    visible: root.active && root.cursor.x >= 0 && !root.chosen && !root.drawMode
     readonly property bool below: root.shown.y + root.shown.height + height + 8 < root.height
     x: Math.max(4, Math.min(root.width - width - 4, root.shown.x))
     y: below ? root.shown.y + root.shown.height + 6 : Math.max(4, root.shown.y - height - 6)
@@ -273,7 +345,7 @@ PanelWindow {
   // Picking: hover, click, drag, scroll.
   MouseArea {
     anchors.fill: parent
-    enabled: !root.drawMode
+    enabled: root.active && !root.drawMode
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     cursorShape: Qt.CrossCursor
@@ -312,7 +384,7 @@ PanelWindow {
   // Drawing, while a tool is picked.
   MouseArea {
     anchors.fill: parent
-    enabled: root.drawMode && !root.chosen && !editor.baking
+    enabled: root.active && root.drawMode && !root.chosen && !editor.baking
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     cursorShape: Capture.State.drawTool === "text" ? Qt.IBeamCursor : Qt.CrossCursor
