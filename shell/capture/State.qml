@@ -10,8 +10,34 @@ Singleton {
   readonly property string tool: Quickshell.shellDir + "/../bin/lilypad"
   readonly property string runtimeDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/lilypad"
   readonly property string regionsTool: Quickshell.shellDir + "/../bin/lilypad-regions"
-  readonly property string socketPath: runtimeDir + "/shell-" + Qt.md5(Quickshell.shellDir.replace(/\/+$/, "")).slice(0, 8) + ".sock"
+  readonly property string socketPath: runtimeDir + "/shell-" + fnv1a32Hex(Quickshell.shellDir.replace(/\/+$/, "")) + ".sock"
   readonly property bool tracing: Quickshell.env("LILYPAD_TRACE") === "1"
+
+  function fnv1a32Hex(text) {
+    const utf8 = encodeURIComponent(text).replace(/%([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < utf8.length; i++) hash = Math.imul(hash ^ utf8.charCodeAt(i), 0x01000193);
+    return (hash >>> 0).toString(16).padStart(8, "0");
+  }
+
+  property string staleFilesSweptFor: ""
+  readonly property bool staleFilesSwept: selecting && staleFilesSweptFor === selectionToken
+
+  function sweepStaleFiles() {
+    if (staleFileSweeper.running || staleFilesSwept) return;
+    staleFileSweeper.sweepingFor = selectionToken;
+    staleFileSweeper.running = true;
+  }
+
+  Process {
+    id: staleFileSweeper
+    property string sweepingFor: ""
+    command: ["sh", "-c", 'cd "$1" && rm -f freeze-*.ppm regions-*.json annotated-*.ppm', "_", root.runtimeDir]
+    onExited: {
+      root.staleFilesSweptFor = sweepingFor;
+      if (root.selecting && sweepingFor !== root.selectionToken) root.sweepStaleFiles();
+    }
+  }
 
   function traceStep(step) {
     if (tracing) console.info("lilypad-trace", Date.now(), step);

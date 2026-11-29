@@ -88,6 +88,10 @@ PanelWindow {
 
   function saveFrame() {
     if (frameSaving !== "idle") return;
+    if (!Capture.State.staleFilesSwept) {
+      Capture.State.sweepStaleFiles();
+      return;
+    }
     frameSaving = "saving";
     const grabbing = frameItem.grabToImage(result => {
       if (!root.active) return;
@@ -140,6 +144,9 @@ PanelWindow {
     target: Capture.State
     function onEnterOn(output) {
       if (output === root.outputName) root.take(root.shown);
+    }
+    function onStaleFilesSweptChanged() {
+      if (Capture.State.staleFilesSwept && root.active && root.fullSize) root.saveFrame();
     }
     function onHandOff() {
       if (!editor.ops.length) return;

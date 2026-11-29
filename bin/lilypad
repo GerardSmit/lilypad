@@ -15,7 +15,6 @@
 """
 import datetime
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -44,7 +43,16 @@ RECORDING = RUNTIME / "recording.json"
 BIN = Path(__file__).resolve().parent
 REGIONS = BIN / "lilypad-regions"
 QS = ["qs", "-p", str(BIN.parent / "shell")]
-SHELL_SOCKET = RUNTIME / f"shell-{hashlib.md5(str(BIN.parent / 'shell').encode()).hexdigest()[:8]}.sock"
+
+
+def fnv1a32_hex(text):
+    value = 0x811C9DC5
+    for byte in text.encode():
+        value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return f"{value:08x}"
+
+
+SHELL_SOCKET = RUNTIME / f"shell-{fnv1a32_hex(str(BIN.parent / 'shell').rstrip('/'))}.sock"
 NIRI_REQUESTS = {"outputs": "Outputs", "workspaces": "Workspaces", "windows": "Windows",
                  "focused-output": "FocusedOutput"}
 
@@ -213,28 +221,30 @@ def select_with_slurp():
     return Selection(name, gx - origin["x"], gy - origin["y"], w, h)
 
 
-def select_region(mode="region"):
+def select_region(mode="region", awaited=None):
     """Freeze every monitor, detect UI elements, and let the shell's picker choose.
     mode "image" (screenshot) and "record" show the picker's drawing toolbar; "region"
     doesn't. Returns a Selection, or None when cancelled."""
-    RUNTIME.mkdir(parents=True, exist_ok=True)
-    lock = open(RUNTIME / "select.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return None  # a picker is already open
-
-    cleanup_frames()
-    token = f"{os.getpid()}-{time.monotonic_ns()}"
-    reply = RUNTIME / f"selection-{token}"
     started = time.monotonic()
-    if mode == "region":
-        asked = shell("select", token)
+    if awaited:
+        token, lock = awaited.token, awaited.lock
     else:
-        asked = shell("selectImage" if mode == "image" else "selectRecord", token, focused_output())
-    trace("ipc select", started)
-    if not asked:
-        return select_with_slurp()
+        RUNTIME.mkdir(parents=True, exist_ok=True)
+        lock = open(RUNTIME / "select.lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return None  # a picker is already open
+
+        token = f"{os.getpid()}-{time.monotonic_ns()}"
+        if mode == "region":
+            asked = shell("select", token)
+        else:
+            asked = shell("selectImage" if mode == "image" else "selectRecord", token, focused_output())
+        trace("ipc select", started)
+        if not asked:
+            return select_with_slurp()
+    reply = RUNTIME / f"selection-{token}"
     outs = niri("outputs")
     frames = {n: RUNTIME / f"freeze-{n}.ppm" for n, o in outs.items() if o.get("logical")}
     deadline = time.monotonic() + 600
@@ -294,8 +304,20 @@ def capture_screen():
     finish_image(path, output)
 
 
-def capture_region():
-    sel = select_region("image")
+class AwaitedPick:
+    """A picker lilypad-pick already opened: its token, and the select.lock it holds for us."""
+    def __init__(self, token, lock_fd):
+        if not re.fullmatch(r"\d+-\d+", token):
+            raise SystemExit(f"lilypad: bad picker token {token!r}")
+        self.token, self.lock = token, os.fdopen(int(lock_fd), "w")
+
+
+def awaited_pick(args):
+    return AwaitedPick(*args[1:]) if len(args) == 3 and args[0] == "--await" else None
+
+
+def capture_region(*args):
+    sel = select_region("image", awaited_pick(args))
     if not sel:
         cleanup_frames()
         return
@@ -355,7 +377,7 @@ def thumbnail(video):
     return thumb
 
 
-def record():
+def record(*args):
     RUNTIME.mkdir(parents=True, exist_ok=True)
     if RECORDING.exists():
         state = json.loads(RECORDING.read_text())
@@ -374,7 +396,7 @@ def record():
             shell("present", video, thumbnail(video), "video", state["output"])
         return
 
-    sel = select_region("record")
+    sel = select_region("record", awaited_pick(args))
     cleanup_frames()
     if not sel:
         return
@@ -445,8 +467,8 @@ def main():
         return 2
     cmd, args = sys.argv[1], sys.argv[2:]
     actions = {
-        "screen": capture_screen, "region": capture_region, "window": capture_window,
-        "record": record,
+        "screen": capture_screen, "region": lambda: capture_region(*args), "window": capture_window,
+        "record": lambda: record(*args),
         "draw": lambda: shell("toggleDraw"),
         "draw-clear": lambda: shell("clearDraw"),
         "convert": lambda: convert(*args[:2]),

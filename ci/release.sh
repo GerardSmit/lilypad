@@ -6,6 +6,6 @@ set -eu
 cd "$(dirname "$0")/.."
 apk add --no-cache build-base zlib-dev zlib-static
 ./build.sh -static
-strip bin/lilypad-regions
+strip bin/lilypad-regions bin/lilypad-pick
 mkdir -p dist
 tar -czf "dist/lilypad-$(uname -m).tar.gz" bin shell
