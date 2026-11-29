@@ -1,6 +1,12 @@
 version = 1
 finish = "human-assisted"
 
+[[checks]]
+id = "build"
+rung = "static_analysis"
+command = """./build.sh && python3 -c "import py_compile,sys; py_compile.compile('bin/lilypad', cfile='/tmp/lilypad-pycheck.pyc', doraise=True)""""
+repo = "lilypad"
+
 [triggers.base]
 plugin = "blok"
 trusted = []
