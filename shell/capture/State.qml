@@ -45,6 +45,8 @@ Singleton {
 
   // Region picker: lilypad asks for a selection and waits for the reply file.
   property bool selecting: false
+  property int boundPickers: 0
+  readonly property bool pickerReleased: !selecting && boundPickers === 0
   property string selectionToken: ""
   // "image": a screenshot, drawn on before the region is picked. "record": a recording's
   // region, drawn on too; the drawings carry over to the live overlay. "region": just the area.

@@ -33,7 +33,7 @@ PanelWindow {
   readonly property int margin: 8
   readonly property int swatchRoom: 46
 
-  visible: active && (recorded || toolbarHere || editor.ops.length > 0)
+  visible: active && Capture.State.pickerReleased && (recorded || toolbarHere || editor.ops.length > 0)
   color: "transparent"
   anchors { left: true; right: true; top: true; bottom: true }
   WlrLayershell.layer: WlrLayer.Overlay
