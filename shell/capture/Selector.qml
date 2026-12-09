@@ -32,6 +32,7 @@ PanelWindow {
   readonly property bool drawMode: annotating && Capture.State.drawTool !== ""
 
   property var regions: []
+  property var windows: []
   property var candidates: []   // elements under the cursor, smallest first
   property int level: 0
   property point cursor: Qt.point(-1, -1)
@@ -54,6 +55,7 @@ PanelWindow {
 
   onActiveChanged: {
     regions = [];
+    windows = [];
     candidates = [];
     level = 0;
     dragging = false;
@@ -88,17 +90,30 @@ PanelWindow {
     onLoaded: {
       try {
         const s = root.scale;
-        root.regions = JSON.parse(text()).map(r => Qt.rect(r[0] / s, r[1] / s, r[2] / s, r[3] / s));
+        const data = JSON.parse(text());
+        const rect = r => Qt.rect(r[0] / s, r[1] / s, r[2] / s, r[3] / s);
+        root.windows = Array.isArray(data) ? [] : data.windows.map(rect);
+        root.regions = (Array.isArray(data) ? data : data.regions).map(rect);
         root.updateCandidates();
-      } catch (error) {}
+      } catch (error) { console.warn("Could not load capture regions:", error); }
     }
   }
 
   function updateCandidates() {
     if (cursor.x < 0) return;
     const previous = hovered;
-    const list = regions.filter(r => cursor.x >= r.x && cursor.x < r.x + r.width
-                                  && cursor.y >= r.y && cursor.y < r.y + r.height);
+    const contains = r => cursor.x >= r.x && cursor.x < r.x + r.width
+                       && cursor.y >= r.y && cursor.y < r.y + r.height;
+    // Windows supplies native rectangles in front-to-back order. A background
+    // window must not become a candidate through the app covering it.
+    const front = windows.find(contains);
+    const same = (a, b) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1
+        && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
+    const list = regions.filter(r => contains(r) && (!front || isScreen(r)
+        || ((!windows.some(w => same(w, r)) || same(front, r))
+            && r.x >= front.x - 1 && r.y >= front.y - 1
+            && r.x + r.width <= front.x + front.width + 1
+            && r.y + r.height <= front.y + front.height + 1)));
     candidates = list;
     // Keep the same element selected while it still contains the cursor,
     // otherwise start at the biggest one short of the whole monitor.
@@ -190,7 +205,7 @@ PanelWindow {
     Image {
       id: frame
       anchors.fill: parent
-      source: root.active ? "file://" + root.framePath : ""
+      source: !root.active ? "" : Qt.platform.os === "windows" ? Quickshell.toFileUrl(root.framePath) : "file://" + root.framePath
       cache: false
       smooth: false
       asynchronous: false

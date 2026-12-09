@@ -14,7 +14,6 @@
   lilypad edit|copy|reveal|delete|open PATH
 """
 import datetime
-import fcntl
 import json
 import os
 import re
@@ -24,6 +23,9 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+if os.name != "nt":
+    import fcntl
 
 HOME = Path.home()
 CONFIG_FILE = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "lilypad" / "config.json"
@@ -280,13 +282,13 @@ def capture_window():
         events.kill()
 
 
-def thumbnail(video):
+def thumbnail(video, encoder="ffmpeg"):
     CACHE.mkdir(parents=True, exist_ok=True)
     thumb = CACHE / (video.stem + ".png")
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "0.3", "-i", str(video),
+    subprocess.run([encoder, "-loglevel", "error", "-y", "-ss", "0.3", "-i", str(video),
                     "-frames:v", "1", "-vf", "scale=480:-2", str(thumb)])
     if not thumb.exists():
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(video),
+        subprocess.run([encoder, "-loglevel", "error", "-y", "-i", str(video),
                         "-frames:v", "1", "-vf", "scale=480:-2", str(thumb)])
     return thumb
 
@@ -334,12 +336,12 @@ def record():
                         (RUNTIME / "recorder.log").read_text()[-300:]])
 
 
-def convert(path, fmt):
+def convert(path, fmt, notify=shell, encoder="ffmpeg"):
     src = Path(path)
     dst = src.with_suffix("." + fmt)
     if dst == src:
         return
-    shell("converting", src, fmt)
+    notify("converting", src, fmt)
     if fmt == "gif":
         filters = "fps=15,scale='min(960,iw)':-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"
         cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vf", filters, "-loop", "0", str(dst)]
@@ -349,8 +351,9 @@ def convert(path, fmt):
     else:
         cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-c:v", "libx264", "-crf", "20",
                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dst)]
+    cmd[0] = encoder
     ok = subprocess.run(cmd).returncode == 0 and dst.exists()
-    shell("converted", src, dst if ok else "")
+    notify("converted", src, dst if ok else "")
 
 
 def edit(path):
@@ -400,4 +403,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if os.name == "nt":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "windows"))
+        from winapp import run_app
+        sys.exit(run_app(sys.argv[1:], sys.modules[__name__]))
     sys.exit(main())

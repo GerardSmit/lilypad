@@ -1,0 +1,8 @@
+#!/bin/sh
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        install="$(cygpath -u "$LOCALAPPDATA")/Programs/Lilypad"
+        exec "$install/venv/Scripts/pythonw.exe" "$install/source/bin/lilypad" "$@"
+        ;;
+    *) exec "$HOME/.local/share/lilypad/bin/lilypad" "$@" ;;
+esac

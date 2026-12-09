@@ -1,2 +1,5 @@
 bin/lilypad-regions
 dist/
+/windows/bin/
+/windows/lilypad.ico
+__pycache__/

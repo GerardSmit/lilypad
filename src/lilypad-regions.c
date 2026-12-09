@@ -17,9 +17,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef LILYPAD_WINDOWS_PIPE
+#include <fcntl.h>
+#include <io.h>
+#else
 #include <zlib.h>
+#endif
 
-#define TOLERANCE 4        // max per-channel difference between joined neighbours
+#define TOLERANCE 2        // preserve faint rounded borders instead of bridging their antialiasing
 #define MIN_SIDE 32        // smallest element side, in pixels
 #define MIN_AREA 4096      // smallest element box area
 #define EDGE_RATIO 0.55    // share of the box perimeter the region must touch
@@ -47,6 +52,7 @@ static void join(uint32_t a, uint32_t b) {
   }
 }
 
+#ifndef LILYPAD_WINDOWS_PIPE
 static int read_token(FILE *f) {
   int c, v = 0;
   do {
@@ -170,6 +176,8 @@ static int crop(const char *geometry, const char *in, const char *out) {
   return 0;
 }
 
+#endif
+
 typedef struct { int x0, y0, x1, y1; uint32_t count, edge; } Box;
 
 static long area(const Box *b) { return (long)(b->x1 - b->x0 + 1) * (b->y1 - b->y0 + 1); }
@@ -292,6 +300,19 @@ static int print_blobs(uint32_t *label, const Box *box, uint32_t boxes, int w, i
 }
 
 int main(int argc, char **argv) {
+#ifdef LILYPAD_WINDOWS_PIPE
+  // The Windows capture backend owns the frozen image. Receive its RGB pixels
+  // directly so the native helper needs neither a temporary path nor zlib.
+  if (argc != 3) return 2;
+  long width = strtol(argv[1], NULL, 10), height = strtol(argv[2], NULL, 10);
+  if (width <= 0 || height <= 0 || width > 32768 || height > 32768 ||
+      width * (long long)height > 8000000) return 2;
+  int w = (int)width, h = (int)height, windows_mode = 0;
+  size_t pixels = (size_t)w * h;
+  _setmode(_fileno(stdin), _O_BINARY);
+  uint8_t *px = malloc(pixels * 3);
+  if (!px || fread(px, 3, pixels, stdin) != pixels) { free(px); return 1; }
+#else
   if (argc == 5 && strcmp(argv[1], "--crop") == 0) return crop(argv[2], argv[3], argv[4]);
   int windows_mode = argc >= 3 && strcmp(argv[1], "--windows") == 0;
   if (argc < 2 || (argc >= 3 && !windows_mode)) {
@@ -302,6 +323,7 @@ int main(int argc, char **argv) {
   int w, h;
   uint8_t *px = read_ppm(argv[windows_mode ? 2 : 1], &w, &h);
   if (!px) return 1;
+#endif
   size_t n = (size_t)w * h;
 
   parent = malloc(n * sizeof *parent);

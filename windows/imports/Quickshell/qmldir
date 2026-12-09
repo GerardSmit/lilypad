@@ -1,0 +1,10 @@
+module Quickshell
+singleton Quickshell 1.0 Quickshell.qml
+ShellRoot 1.0 Container.qml
+Scope 1.0 Container.qml
+Singleton 1.0 Container.qml
+Variants 1.0 Variants.qml
+PanelWindow 1.0 PanelWindow.qml
+Region 1.0 Region.qml
+internal Edges Edges.qml
+internal Margins Margins.qml

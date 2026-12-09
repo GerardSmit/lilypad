@@ -228,11 +228,16 @@ Item {
     commitText();
     draft = null;
     baking = true;
+    // Qt's Windows target size is in logical pixels; the grab already applies
+    // the window's device pixel ratio when writing the image.
+    const target = Qt.platform.os === "windows"
+        ? Qt.size(Math.round(nativeSize.width / Screen.devicePixelRatio),
+                  Math.round(nativeSize.height / Screen.devicePixelRatio)) : nativeSize;
     const ok = grabToImage(result => {
       const saved = result.saveToFile(path);
       baking = false;
       done(saved);
-    }, nativeSize);
+    }, target);
     if (!ok) {
       baking = false;
       done(false);

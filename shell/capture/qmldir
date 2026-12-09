@@ -1,0 +1,6 @@
+singleton State 1.0 State.qml
+Editor 1.0 Editor.qml
+Overlay 1.0 Overlay.qml
+Selector 1.0 Selector.qml
+Toast 1.0 Toast.qml
+Toolbar 1.0 Toolbar.qml

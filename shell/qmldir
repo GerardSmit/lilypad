@@ -1,0 +1,5 @@
+singleton Accent 1.0 Accent.qml
+singleton PanelStyle 1.0 PanelStyle.qml
+HoverAnimation 1.0 HoverAnimation.qml
+PopoverFade 1.0 PopoverFade.qml
+Shadow 1.0 Shadow.qml

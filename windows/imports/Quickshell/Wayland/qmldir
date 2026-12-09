@@ -1,0 +1,4 @@
+module Quickshell.Wayland
+singleton WlrLayer 1.0 Policies.qml
+singleton WlrKeyboardFocus 1.0 Policies.qml
+singleton ExclusionMode 1.0 Policies.qml

@@ -123,7 +123,8 @@ PanelWindow {
       Image {
         id: thumbnail
         anchors.fill: parent
-        source: Capture.State.thumb ? "file://" + Capture.State.thumb + "?r=" + Capture.State.revision : ""
+        source: Capture.State.thumb ? (Qt.platform.os === "windows" ? Quickshell.toFileUrl(Capture.State.thumb)
+            : "file://" + Capture.State.thumb) + "?r=" + Capture.State.revision : ""
         sourceSize.width: root.cardWidth * 2
         fillMode: Image.PreserveAspectCrop
         asynchronous: true

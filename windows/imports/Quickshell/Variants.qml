@@ -1,0 +1,2 @@
+import QtQml.Models
+Instantiator {}

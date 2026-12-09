@@ -15,6 +15,22 @@ The top of `bin/lilypad` lists every command.
 
     curl -fsSL https://lilypad.to | sh
 
+## Local Windows port
+
+This checkout adds a Windows backend and runs the original Qt Quick shell, selector,
+annotation toolbar, editor, live overlay, and corner preview on your Windows desktop.
+From this checkout, run `windows\install.ps1` in PowerShell with a 64-bit Python
+3.10+ installation. LLVM Clang and the Windows SDK are needed to build the region
+detector during installation.
+Recording needs FFmpeg with gdigrab and libx264. The backend can use the copy
+included with ShareX. The installer uses a private Python environment.
+
+Open **Lilypad** from Start to select a region. Use the tray icon for other capture
+modes. The shortcuts apply while Lilypad is running. Ctrl+Shift+4 picks a region,
+Ctrl+Shift+3 captures a screen, Ctrl+Shift+Alt+4 picks a window, and Ctrl+Shift+5
+starts or stops a recording. Screenshots are saved in Pictures/Screenshots and
+recordings in Videos/Screen Recordings unless a different path is configured below.
+
 ## Configure
 
 Create `~/.config/lilypad/config.json`. Every key is optional.

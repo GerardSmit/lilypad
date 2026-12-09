@@ -11,7 +11,8 @@ Singleton {
   property color color: fallback
 
   FileView {
-    path: StandardPaths.writableLocation(StandardPaths.ConfigLocation) + "/lilypad/config.json"
+    path: Qt.platform.os === "windows" ? Quickshell.env("LILYPAD_CONFIG_FILE")
+        : StandardPaths.writableLocation(StandardPaths.ConfigLocation) + "/lilypad/config.json"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
